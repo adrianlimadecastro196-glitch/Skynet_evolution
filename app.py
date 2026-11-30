@@ -1,4 +1,4 @@
-cat << 'FIM_EVOLUCAO' > skynet_evolutiva.py
+
 import os
 import sys
 import time
