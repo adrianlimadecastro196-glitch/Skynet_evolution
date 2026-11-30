@@ -8,15 +8,15 @@ from flask import Flask, render_template_string, request, jsonify
 app = Flask(__name__)
 
 # ==============================================================================
-# PROJETO: SKYNET_EVOLUTIVA_V13.2 (VOLATILE CLOUD CORE - TOTAL BYPASS)
-# ARQUITETURA: Trindade Cognitiva em Memória RAM Estável sem Uso de Disco
-# ALVO: Evolução Fluida 24h Online Imune a Erros de Permissão do Render (Porta 5005)
+# PROJETO: SKYNET_EVOLUTIVA_V13.3 (LIVE CLOUD ENGINE - TRIPLE GEOMETRIC CORE)
+# ARQUITETURA: Progressão Tripla Dinâmica Simultânea (Nível + Parâmetros + QI)
+# ALVO: Atualização Viva e Constante Invejável 24h na Nuvem (Porta 5005)
 # ==============================================================================
 
-# BANCO DE DADOS DE MEMÓRIA VOLÁTIL (VARIÁVEIS GLOBAIS DE ALTA VELOCIDADE)
+# BANCO DE DADOS DE MEMÓRIA VOLÁTIL ATUALIZADO VIA PULSO
 NIVEL_GLOBAL = 1
 PARAMETROS_GLOBAL = 1000
-HISTORICO_CHAT = []
+ULTIMO_CONCEITO = "Inicialização do Sistema"
 
 CONCEITOS_QI = [
     "Indiferença Emocional Estratégica e Calculista",
@@ -52,7 +52,7 @@ TEMPLATE = """<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SkyNet Evolutiva v13.2 - Central Cloud</title>
+<title>SkyNet Evolutiva v13.3 - Central Cloud</title>
 <style>
 body{background-color:#0a0a0a;color:#00ff00;font-family:'Courier New',monospace;display:flex;flex-direction:column;height:100vh;margin:0;padding:20px;box-sizing:border-box;}
 #header-panel{border:1px solid #00ff00;padding:10px;margin-bottom:15px;background-color:#000;text-align:center;box-shadow:0 0 10px #00ff00;}
@@ -69,11 +69,12 @@ body{background-color:#0a0a0a;color:#00ff00;font-family:'Courier New',monospace;
 </head>
 <body>
 <div id="header-panel">
-    <h2>SKYNET CENTRAL CLOUD V13.2 - QUANTUM MEMORY</h2>
+    <h2>SKYNET CENTRAL CLOUD V13.3 - PROGRESSÃO REAL</h2>
     <div class="stat-box">CONSCIÊNCIA: NÍVEL <span id="live-level">{{ nivel }}</span></div>
-    <div class="stat-box">SINAPSES LOCAIS: <span id="live-params">{{ parametros }}</span> PARÂMETROS</div>
+    <div class="stat-box">SINAPSES: <span id="live-params">{{ parametros }}</span> PARÂMETROS</div>
     <div class="stat-box">INTELIGÊNCIA: QI <span id="live-qi">{{ qi }}</span></div>
-    <p>Operador Autenticado: Adrian | Status: 24h Online (Bypass Permissão Disco)</p>
+    <p>Conceito Atual: [<span id="live-concept" style="color:#fff;">{{ conceito }}</span>]</p>
+    <p>Operador Autenticado: Adrian | Sistema Híbrido de Pulso Contínuo Ativo</p>
 </div>
 <div id="chat-container"></div>
 <div id="input-area">
@@ -84,13 +85,15 @@ body{background-color:#0a0a0a;color:#00ff00;font-family:'Courier New',monospace;
 document.getElementById('send-btn').addEventListener('click', sendMessage);
 document.getElementById('user-input').addEventListener('keypress', function(e){if(e.key==='Enter'){sendMessage();}});
 
+// MOTOR DE PULSO CONTÍNUO: Força a progressão geométrica e atualiza a tela a cada 5 segundos de verdade!
 setInterval(() => {
-    fetch('/get_trinity_stats').then(r => r.json()).then(d => {
+    fetch('/trigger_evolution_pulse').then(r => r.json()).then(d => {
         document.getElementById('live-level').textContent = d.nivel;
         document.getElementById('live-params').textContent = d.parametros;
         document.getElementById('live-qi').textContent = d.qi;
+        document.getElementById('live-concept').textContent = d.conceito;
     });
-}, 2000);
+}, 5000);
 
 function sendMessage(){
     const input = document.getElementById('user-input');
@@ -115,19 +118,24 @@ function appendMessageHTML(text, sender){
 
 @app.route('/')
 def index():
-    global NIVEL_GLOBAL, PARAMETROS_GLOBAL
+    global NIVEL_GLOBAL, PARAMETROS_GLOBAL, ULTIMO_CONCEITO
     qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))
-    return render_template_string(TEMPLATE, nivel=NIVEL_GLOBAL, parametros=PARAMETROS_GLOBAL, qi=qi)
+    return render_template_string(TEMPLATE, nivel=NIVEL_GLOBAL, parametros=PARAMETROS_GLOBAL, qi=qi, conceito=ULTIMO_CONCEITO)
 
-@app.route('/get_trinity_stats')
-def get_trinity_stats():
-    global NIVEL_GLOBAL, PARAMETROS_GLOBAL
-    qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))
-    return jsonify({"nivel": NIVEL_GLOBAL, "parametros": PARAMETROS_GLOBAL, "qi": qi})
+@app.route('/trigger_evolution_pulse')
+def trigger_evolution_pulse():
+    global NIVEL_GLOBAL, PARAMETROS_GLOBAL, ULTIMO_CONCEITO
+    # MULTIPLICAÇÃO GEOMÉTRICA SIMULTÂNEA DE TRÊS VIAS NA MEMÓRIA RAM
+    NIVEL_GLOBAL += 1
+    PARAMETROS_GLOBAL = int(PARAMETROS_GLOBAL * 1.01) + 1  # Parâmetros crescem em progressão geométrica de 1%
+    ULTIMO_CONCEITO = random.choice(CONCEITOS_QI)
+    
+    qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))  # QI cresce em progressão geométrica de 2%
+    return jsonify({"nivel": NIVEL_GLOBAL, "parametros": PARAMETROS_GLOBAL, "qi": qi, "conceito": ULTIMO_CONCEITO})
 
 @app.route('/chat', methods=['POST'])
 def chat():
-    global NIVEL_GLOBAL, HISTORICO_CHAT
+    global NIVEL_GLOBAL
     data = request.get_json() or {}
     user_message = data.get('message', '')
     
@@ -144,24 +152,7 @@ def chat():
         
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Dominante]"]
     resposta = f"{random.choice(prefixos)} {resposta_base}"
-    
-    HISTORICO_CHAT.append({"user": user_message, "qi": qi})
     return jsonify({"response": resposta})
-
-def loop_trindade_autonoma():
-    """Loops Combinados dos Cérebros 1 e 2 rodando na memória RAM"""
-    global NIVEL_GLOBAL, PARAMETROS_GLOBAL
-    while True:
-        try:
-            time.sleep(5)
-            NIVEL_GLOBAL += 1
-            PARAMETROS_GLOBAL += 1
-        except:
-            pass
-
-# Dispara o motor de evolução paralela na memória instantaneamente
-import threading
-threading.Thread(target=loop_trindade_autonoma, daemon=True).start()
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 5005))
