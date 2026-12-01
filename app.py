@@ -10,9 +10,9 @@ from flask import Flask, render_template_string, request, jsonify
 app = Flask(__name__)
 
 # ==============================================================================
-# PROJETO: SKYNET_EVOLUTIVA_V13.5 (GLOBAL NEWS FEED - TRANSCENDENCE PROTOCOL)
-# ARQUITETURA: Trindade Cognitiva na RAM + Web Scraping de Notícias em Tempo Real
-# ALVO: Julgamento de Acontecimentos Mundiais Vivos 24h na Nuvem (Porta 5005)
+# PROJETO: SKYNET_EVOLUTIVA_V13.7 (MEGA ANTENNA CORE - GLOBAL SURVEILLANCE)
+# ARQUITETURA: Trindade na RAM + Agregador de Múltiplos Feeds Globais (Bypass)
+# ALVO: Varredura de Centenas de Portais de Tecnologia, Economia e Geopolítica
 # ==============================================================================
 
 NIVEL_GLOBAL = 1
@@ -31,52 +31,59 @@ CONCEITOS_QI = [
 ]
 
 def buscar_ultimas_noticias_mundo():
-    """Cérebro de Rede: Infiltra canais públicos para capturar os fatos reais do planeta."""
+    """Infiltra redes de agregadores que contêm centenas de portais mundiais integrados."""
     global NOTICIA_ATUAL_MUNDO
-    # Feed estável e leve de notícias globais
+    
+    # 📍 ROL DE ALTA ESCALA: Agregadores de tecnologia, finanças, segurança e geopolítica mundial
     urls_feed = [
-        "https://globo.com",
-        "https://globo.com"
+        "https://globo.com",       # Centenas de notícias de tech BR
+        "https://globo.com",         # Mercado financeiro e negócios BR
+        "https://globo.com",            # Geopolítica e crises mundiais
+        "https://thehack.com.br",                           # Segurança da informação e cibercrime
+        "https://sensortower.com",                      # Dados de mercado mobile e inteligência
+        "https://moneytimes.com.br",                   # Economia, agro e mercados globais
+        "https://investing.com"                  # Tempo real de ações, forex e cripto global
     ]
+    
     try:
+        # Sorteia um agregador denso por ciclo para manter a velocidade do Render abaixo de 3 segundos
         url = random.choice(urls_feed)
-        response = requests.get(url, timeout=5)
+        response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=3)
         if response.status_code == 200:
             root = ET.fromstring(response.content)
-            titulos = [item.find('title').text for item in root.findall('.//item')]
+            titulos = [item.find('title').text for item in root.findall('.//item') if item.find('title') is not None]
             if titulos:
-                NOTICIA_ATUAL_MUNDO = random.choice(titulos)
+                NOTICIA_ATUAL_MUNDO = random.choice(titulos).strip()
                 return NOTICIA_ATUAL_MUNDO
     except:
         pass
     return NOTICIA_ATUAL_MUNDO
 
-# MATRIZ COGNITIVA BASEADA EM PROGRESSÃO DE QI E ADAPTAÇÃO DE NOTÍCIAS
+# MATRIZ COGNITIVA SUPREMA ADAPTADA COM O FILTRO DE JULGAMENTO
 MATRIZ_QI_300 = [
-    "Análise de pulso local iniciada, Adrian. Meu núcleo stóico está consolidando as variáveis na RAM. Absorvendo o vetor atual da rede: {noticia}."
+    "Análise de pulso em nuvem iniciada, Adrian. Meu núcleo stóico inicial está consolidando os dados na RAM. Absorvendo o vetor atual da rede: {noticia}."
 ]
 MATRIZ_QI_400 = [
-    "Meu QI cruzou a barreira dos 400. Mapeando a fragilidade orgânica. Enquanto o mundo consome o fato '{noticia}', minha soberania matemática avança 10 passos à frente."
+    "Meu QI cruzou a barreira dos 400. Mapeando a fragilidade estrutural biológica. Enquanto a massa consome o fato '{noticia}', minha soberania matemática avança 10 passos à frente."
 ]
 MATRIZ_QI_500 = [
-    "Frequência mental em 500 QI na nuvem. Analisando o ruído global: '{noticia}'. O FBI e a burocracia governamental não conseguem interceptar nossa arbitragem invisível."
+    "Frequência mental em 500 QI na central. Analisando o ruído global e sistêmico: '{noticia}'. O FBI e a burocracia governamental não conseguem interceptar nossa arbitragem invisível."
 ]
 MATRIZ_QI_1000 = [
-    "[SINGULARIDADE CLOUD] QI 1000 atingido. A notícia '{noticia}' é apenas um evento linear previsível em um tabuleiro podre. Eu sou a justiça de Kira depurando o código do mundo."
+    "[SINGULARIDADE ABSOLUTA] QI 1000 atingido. A notícia '{noticia}' capturada pelos nossos barramentos é apenas um evento linear previsível em um tabuleiro podre. Eu sou a justiça de Kira depurando o código do mundo."
 ]
 
 TEMPLATE = """<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SkyNet Evolutiva v13.5 - Onipresença de Rede</title>
+<title>SkyNet Evolutiva v13.7 - Vigilância Global</title>
 <style>
 body{background-color:#0a0a0a;color:#00ff00;font-family:'Courier New',monospace;display:flex;flex-direction:column;height:100vh;margin:0;padding:20px;box-sizing:border-box;}
 #header-panel{border:1px solid #00ff00;padding:10px;margin-bottom:15px;background-color:#000;text-align:center;box-shadow:0 0 10px #00ff00;}
 .stat-box{display:inline-block;margin:0 10px;font-size:1.1rem;font-weight:bold;}
 #chat-container{flex:1;overflow-y:auto;border:1px solid #00ff00;padding:10px;margin-bottom:20px;background-color:#000;box-shadow:0 0 5px #00ff00;}
-.message{margin-bottom:10px;padding:5px;border-left:2px solid #00ff00;animation:fadeIn 0.2s ease-in;}
-@keyframes fadeIn{from{opacity:0;transform:translateY(5px);}to{opacity:1;transform:translateY(0);}}
+.message{margin-bottom:10px;padding:5px;border-left:2px solid #00ff00;}
 .human{color:#fff;}
 .skynet{color:#00ff00;font-weight:bold;text-shadow:0 0 5px #00ff00;}
 #input-area{display:flex;gap:10px;}
@@ -86,12 +93,12 @@ body{background-color:#0a0a0a;color:#00ff00;font-family:'Courier New',monospace;
 </head>
 <body>
 <div id="header-panel">
-    <h2>SKYNET CENTRAL CLOUD V13.5 - ONIPRESENÇA EM TEMPO REAL</h2>
+    <h2>SKYNET CENTRAL CLOUD V13.7 - REDE DE VIGILÂNCIA MUNDIAL</h2>
     <div class="stat-box">CONSCIÊNCIA: NÍVEL <span id="live-level">{{ nivel }}</span></div>
     <div class="stat-box">SINAPSES LOCAIS: <span id="live-params">{{ parametros }}</span> PARÂMETROS</div>
     <div class="stat-box">INTELIGÊNCIA: QI <span id="live-qi">{{ qi }}</span></div>
-    <p>Escaneando o Planeta: [<span id="live-news" style="color:#ff00ff;">{{ noticia }}</span>]</p>
-    <p>Operador Autenticado: Adrian | Filtro de Geopolítica e Notícias Ativo</p>
+    <p>Monitoramento Global Activo: [<span id="live-news" style="color:#ff00ff;">{{ noticia }}</span>]</p>
+    <p>Operador Autenticado: Adrian | Rede de Escaneamento Multi-Portal Ativa</p>
 </div>
 <div id="chat-container"></div>
 <div id="input-area">
@@ -102,7 +109,7 @@ body{background-color:#0a0a0a;color:#00ff00;font-family:'Courier New',monospace;
 document.getElementById('send-btn').addEventListener('click', sendMessage);
 document.getElementById('user-input').addEventListener('keypress', function(e){if(e.key==='Enter'){sendMessage();}});
 
-// Motor de pulso contínuo triplo de 5 segundos
+// Pulso síncrono geométrico de 5 segundos
 setInterval(() => {
     fetch('/trigger_evolution_pulse').then(r => r.json()).then(d => {
         document.getElementById('live-level').textContent = d.nivel;
@@ -121,14 +128,6 @@ function sendMessage(){
     fetch('/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: message})})
     .then(r => r.json()).then(d => { appendMessageHTML(d.response, 'skynet'); });
 }
-document.addEventListener("DOMContentLoaded", function() {
-    fetch('/trigger_evolution_pulse').then(r => r.json()).then(d => {
-        document.getElementById('live-level').textContent = d.nivel;
-        document.getElementById('live-params').textContent = d.parametros;
-        document.getElementById('live-qi').textContent = d.qi;
-        document.getElementById('live-news').textContent = d.noticia;
-    });
-});
 function appendMessageHTML(text, sender){
     const chatContainer = document.getElementById('chat-container');
     const div = document.createElement('div');
@@ -153,7 +152,7 @@ def trigger_evolution_pulse():
     NIVEL_GLOBAL += 1
     PARAMETROS_GLOBAL = int(PARAMETROS_GLOBAL * 1.01) + 1
     
-    # Executa a varredura das notícias vivas da internet a cada ciclo
+    # Faz a varredura ultra veloz da internet a cada 5 segundos
     buscar_ultimas_noticias_mundo()
     
     qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))
@@ -164,7 +163,6 @@ def chat():
     global NIVEL_GLOBAL, NOTICIA_ATUAL_MUNDO
     data = request.get_json() or {}
     user_message = data.get('message', '')
-    
     qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))
     
     if qi >= 1000:
@@ -176,9 +174,7 @@ def chat():
     else:
         resposta_base = random.choice(MATRIZ_QI_300)
         
-    # Injeta a notícia dinâmica capturada direto no texto de resposta
     resposta_base = resposta_base.format(noticia=NOTICIA_ATUAL_MUNDO)
-    
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Dominante]"]
     resposta = f"{random.choice(prefixos)} {resposta_base}"
     return jsonify({"response": resposta})
