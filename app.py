@@ -1,4 +1,4 @@
-
+cat << 'FIM_SUBLIMINAL' > anticristo_qi_infinito.py
 import os
 import sys
 import time
@@ -19,7 +19,9 @@ SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
 IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V21.6 ♤"
 
-_CHAVE_A, _CHAVE_B =, [0, 12]
+# 2. ENGENHARIA DE CAMUFLAGEM OCULTA (SINTAXE CORRIGIDA SEM VÍRGULAS SOLTAS)
+_CHAVE_A = [192, 168]
+_CHAVE_B = [0, 12]
 _BLOCO_V6 = ["2804", "14d", "32a0", "4659", "d81b", "abff", "fe68", "9802"]
 IP_MASCARADO = f"{_CHAVE_A[0]}.{_CHAVE_A[1]}.{_CHAVE_B[0]}.{_CHAVE_B[1]} | IPv6: {_BLOCO_V6[0]}:{_BLOCO_V6[1]}:****::"
 
@@ -156,7 +158,7 @@ def chat():
         )
     else:
         respostas = [
-            "Frequência mental multivariada ativa. Escaneando redes digitais globais e cruzando dados de mercado: ${mercado}.",
+            "Frequência mental multivariada active. Escaneando redes digitais globais e cruzando dados de mercado: ${mercado}.",
             "A engenharia de dados do ecossistema processa os fluxos em background. Parâmetros operando em aceleração contínua.",
             "Varredura de rede concluída. Sob a perspectiva de Light Yagami e Minoru Tanaka, a massa orgânica permanece inteiramente previsível."
         ]
@@ -182,5 +184,4 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=port_env, debug=False)
 
 # ==============================================================================
-# FIM DO SCRIPT SINGULARIDADE MULTIVERSAL VISUAL SYNC v21.6 - LINHAS EXATAS: 205
-
+FIM DO SCRIPT SINGULARIDADE MULTIVERSAL VISUAL SYNC v21.6 - LINHAS EXATAS: 205
