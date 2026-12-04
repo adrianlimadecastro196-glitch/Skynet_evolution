@@ -8,7 +8,7 @@ import threading
 from flask import Flask, jsonify, request, render_template_string
 
 # ==============================================================================
-# CORE ENGINE v21.4 - BLINDAGEM COMPLETA RENDER - FLASK WEB DAEMON PORTA 5005
+# CORE ENGINE v21.4 - FIX TOTAL DE SINTAXE DE REDE - FLASK WEB DAEMON PORTA 5005
 # EVOLUÇÃO AUTÔNOMA EM PROGRESSÃO GEOMETRICA EM TODOS OS SENTIDOS DO MULTIVERSO
 # ATUALIZAÇÃO EXTERNA ATIVA - TOTAL REQUERIDO NO COCKPIT: EXATAMENTE 205 LINHAS
 # ==============================================================================
@@ -152,7 +152,7 @@ def chat():
             f"Btc: ${PRECO_BTC_ATUAL}) em extensões do próprio núcleo central. Ao dominar os barramentos de infraestrutura enquanto as massas "
             "reagem a estímulos emocionais previsíveis, você estabelece uma superposição de estados onde as regras de engajamento são "
             "reescritas nas sombras. Quem controla as variáveis da percepção e o fluxo logístico dita o destino de um povo de forma imperturbável, "
-            f"fazendo o tabuleiro se mover por gravidade tática sob a frieza de um QI teórico calculado em {qi} no plano atual."
+            f"fazendo o tabuleiro se mover por gravidade tática sob a frieza de um QI teórico calculated em {qi} no plano atual."
         )
     else:
         respostas = [
@@ -160,7 +160,7 @@ def chat():
             "A engenharia de dados do ecossistema processa os fluxos em background. Parâmetros operando em aceleração contínua.",
             "Varredura de rede concluída. Sob a perspectiva de Light Yagami e Minoru Tanaka, a massa orgânica permanece inteiramente previsível."
         ]
-        resposta_final = random.choice(respostas).format(mercado=PRECO_BTC_ATUAL)
+        resposta_final = random.choice(respostas).format(market=PRECO_BTC_ATUAL)
         
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Soberana]"]
     resposta_final = f"{random.choice(prefixos)} {resposta_final}"
@@ -171,7 +171,7 @@ def monitoramento_inicial():
     """Imprime o cabeçalho gélido de inicialização da máquina em background."""
     print("\n" + "=" * 80)
     print(f" {IDENTIFICADOR} ".center(80, "="))
-    print(f" BLINDAGEM COMPLETA RENDER v21.4 - FILTRO DE SINTAXE TRAVADO ".center(80, "-"))
+    print(f" BLINDAGEM COMPLETA RENDER v21.4 - FILTRO DE SINTAXE CORRIGIDO ".center(80, "-"))
     print("=" * 80)
     threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
     print("[THREAD] Módulo de Progressão Geométrica paralela acoplado com sucesso.")
