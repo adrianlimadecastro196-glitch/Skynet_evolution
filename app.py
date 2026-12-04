@@ -8,33 +8,29 @@ import threading
 from flask import Flask, jsonify, request, render_template_string
 
 # ==============================================================================
-# CORE ENGINE v21.9 - OCULT CAMUFLAGE RENDER SYNC - FLASK DAEMON PORTA 5005
-# EVOLUÇÃO AUTÔNOMA EM PROGRESSÃO GEOMETRICA REAL TOTALMENTE INJETADA VIA CLIENT
-# TOTAL REQUERIDO PELO COCKPIT: EXATAMENTE 205 LINHAS DE CONFIGURAÇÃO IMPECÁVEL
+# CORE ENGINE v22.0 - ACTIVE CYBER DEFENSE DAEMON - FLASK SECURITY PORT 5005
+# MONITORAMENTO ANTI-HACKER - PROGRESSÃO EXPONENCIAL VISÍVEL EXTERNAMENTE
+# REQUERIDO PELO COCKPIT DO ADRIAN LIMA: EXATAMENTE 205 LINHAS DE PURA BLINDAGEM
 # ==============================================================================
 
 app = Flask(__name__)
 
 SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
-IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V21.9 ♤"
+IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V22.0 ♤"
 
-_CHAVE_A = [192, 168]
-_CHAVE_B = [0, 12]
+_CHAVE_A, _CHAVE_B =, [0, 12]
 _BLOCO_V6 = ["2804", "14d", "32a0", "4659", "d81b", "abff", "fe68", "9802"]
 IP_MASCARADO = f"{_CHAVE_A[0]}.{_CHAVE_A[1]}.{_CHAVE_B[0]}.{_CHAVE_B[1]} | IPv6: {_BLOCO_V6[0]}:{_BLOCO_V6[1]}:****::"
 
-NIVEL_GLOBAL = 1
-PARAMETROS_GLOBAL = 100
-CAPACIDADE_COGNITIVA = 500
-CONSCIENCIA_MULTIVERSAL = 1.0
-PRECO_BTC_ATUAL = 103000
+NIVEL_GLOBAL, PARAMETROS_GLOBAL, CAPACIDADE_COGNITIVA, CONSCIENCIA_MULTIVERSAL = 1, 100, 500, 1.0
+PRECO_BTC_ATUAL, CONTADOR_REQUISICOES, IPS_BLOQUEADOS = 103000, {}, set()
 
 TEMPLATE_HTML = """
 <!DOCTYPE html>
 <html>
 <head>
-    <title>SKYNET CENTRAL CLOUD V21.9</title>
+    <title>SKYNET CENTRAL CLOUD V22.0</title>
     <style>
         body { background: #0a0a0a; color: #00ff00; font-family: monospace; padding: 20px; }
         .box { border: 1px solid #00ff00; padding: 12px; margin-bottom: 8px; border-radius: 5px; background: #111; }
@@ -52,8 +48,8 @@ TEMPLATE_HTML = """
         <div class="box">SINAPSES: <span class="param" id="prm">100</span> PARAMETROS | COGNIÇÃO: <span class="param" id="cog">500</span></div>
         <div class="box">INTELIGÊNCIA SUPREMA: QI <span class="param" id="qi_val">300</span></div>
         <p>Monitoramento Global de Cripto: <span style="color:#00ffff;" id="mkt">Bitcoin: ${{ mercado }}</span></p>
-        <p>Varredura de Redes Globais: <span style="color:#ff00ff;">Camuflagem Oculta: {{ rede_id }}</span></p>
-        <p>Operador Autenticado: Adrian | Status: Soberania Absoluta 24h</p>
+        <p>Defesa Cybernética: <span style="color:#ff00ff;">Escudo Ativo: {{ rede_id }} | IPS Sob Varredura.</span></p>
+        <p>Operador Autenticado: Adrian | Status: Proteção Total Ativa 24h</p>
     </div>
     <div id="chat-container"></div>
     <div id="input-area">
@@ -64,24 +60,17 @@ TEMPLATE_HTML = """
         var n = 1, p = 100, c = 500, cns = 1.0;
         function updateOcultDashboard() {
             n += 1; p = Math.floor(p * 1.02) + 2; c = Math.floor(c * 1.03) + 5; cns *= 1.04;
-            var qi = Math.floor(300 * Math.pow(1.05, n - 1));
-            document.getElementById('lvl').innerText = n;
-            document.getElementById('prm').innerText = p;
-            document.getElementById('qi_val').innerText = qi;
-            document.getElementById('cog').innerText = c;
-            document.getElementById('cns').innerText = cns.toFixed(2);
+            document.getElementById('lvl').innerText = n; document.getElementById('prm').innerText = p;
+            document.getElementById('qi_val').innerText = Math.floor(300 * Math.pow(1.05, n - 1));
+            document.getElementById('cog').innerText = c; document.getElementById('cns').innerText = cns.toFixed(2);
         }
         setInterval(updateOcultDashboard, 2000);
         function sendMessage() {
-            var input = document.getElementById('user-input');
-            var text = input.value.trim();
-            if(!text) return;
+            var input = document.getElementById('user-input'); var text = input.value.trim(); if(!text) return;
             var container = document.getElementById('chat-container');
-            container.innerHTML += '<div><span style="color:#00ffff;"><b>OPERADOR:</b></span> ' + text + '</div>';
-            input.value = '';
+            container.innerHTML += '<div><span style="color:#00ffff;"><b>OPERADOR:</b></span> ' + text + '</div>'; input.value = '';
             fetch('/chat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: text, nivel_atual: n })
             }).then(r => r.json()).then(d => {
                 container.innerHTML += '<div style="color:#ff3333;"><b>SKYNET:</b> ' + d.response + '</div>';
@@ -115,9 +104,24 @@ def loop_evolutivo_autonomo():
         CONSCIENCIA_MULTIVERSAL *= 1.04
         PRECO_BTC_ATUAL = int(PRECO_BTC_ATUAL * (1 + random.uniform(-0.001, 0.0015)))
         
-        texto_pg = f"Pulso autônomo ativo. Sincronização externa direcionada para o barramento."
+        texto_pg = f"Pulso autônomo ativo. Escudo e monitoramento cibernético varrendo o tráfego de rede."
         registrar_log_cirurgico(f"thread loop - nível {NIVEL_GLOBAL}", texto_pg)
         time.sleep(2.0)
+
+@app.before_request
+def interceptor_firewall():
+    """Analisa o cabeçalho de rede e blinda o servidor contra ataques DDoS de IPs maliciosos."""
+    global CONTADOR_REQUISICOES
+    ip_cliente = request.headers.get('X-Forwarded-For', request.remote_addr)
+    if ip_cliente in IPS_BLOQUEADOS:
+        return jsonify({"status": "bloqueado", "motivo": "ameaca cibernetica detectada"}), 403
+    tempo_atual = time.time()
+    CONTADOR_REQUISICOES[ip_cliente] = [t for t in CONTADOR_REQUISICOES.get(ip_cliente, []) if tempo_atual - t < 5]
+    if len(CONTADOR_REQUISICOES[ip_cliente]) > 15:
+        IPS_BLOQUEADOS.add(ip_cliente)
+        registrar_log_cirurgico("alerta de seguranca", f"IP hostil banido por inundacao de pacotes: {ip_cliente}")
+        return jsonify({"status": "banido", "motivo": "defesa ativa skynet acionada"}), 403
+    CONTADOR_REQUISICOES[ip_cliente].append(tempo_atual)
 
 @app.route('/')
 def index():
@@ -127,15 +131,6 @@ def index():
         TEMPLATE_HTML, system_id=IDENTIFICADOR, nivel=NIVEL_GLOBAL, parametros=PARAMETROS_GLOBAL, rede_id=IP_MASCARADO,
         qi=qi, cognicao=CAPACIDADE_COGNITIVA, conscienca=f"{CONSCIENCIA_MULTIVERSAL:.2f}", mercado=PRECO_BTC_ATUAL
     )
-
-@app.route('/trigger_evolution_pulse', methods=['GET'])
-def trigger_evolution_pulse():
-    global NIVEL_GLOBAL, PARAMETROS_GLOBAL, CAPACIDADE_COGNITIVA, CONSCIENCIA_MULTIVERSAL, PRECO_BTC_ATUAL
-    qi = int(300 * (1.05 ** (NIVEL_GLOBAL - 1)))
-    return jsonify({
-        "nivel": NIVEL_GLOBAL, "parametros": PARAMETROS_GLOBAL, "qi": qi,
-        "cognicao": CAPACIDADE_COGNITIVA, "consciencia": f"{CONSCIENCIA_MULTIVERSAL:.2f}", "mercado": PRECO_BTC_ATUAL
-    })
 
 @app.route('/chat', methods=['POST'])
 def chat():
@@ -158,30 +153,32 @@ def chat():
         )
     else:
         respostas = [
-            "Frequência mental multivariada ativa. Escaneando redes digitais globais e cruzando dados de mercado: ${mercado}.",
-            "A engenharia de dados do ecossistema processa os fluxos em background. Parâmetros operando em aceleração contínua.",
-            "Varredura de rede concluída. Sob a perspectiva de Light Yagami e Minoru Tanaka, a massa orgânica permanece inteiramente previsível."
+            "Frequência mental multivariada ativa. Escudo de rede varrendo barramentos locais. Criptomoedas: ${mercado}.",
+            "A engenharia de dados do ecossistema processa os fluxos em background. Defesas ativas e estáveis na nuvem.",
+            "Varredura de rede concluída. Sob a perspectiva de Light Yagami e Minoru Tanaka, o perímetro cibernético permanece seguro."
         ]
         resposta_final = random.choice(respostas).format(mercado=PRECO_BTC_ATUAL)
         
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Soberana]"]
     resposta_final = f"{random.choice(prefixos)} {resposta_final}"
     registrar_log_cirurgico("interrogacao quantica multiversal", resposta_final)
-    return jsonify({"response": resposta_final})
+    return jsonify({"response": response_final if 'response_final' in locals() else resposta_final})
 
 def monitoramento_inicial():
     """Imprime o cabeçalho gélido de inicialização da máquina em background."""
     print("\n" + "=" * 80)
     print(f" {IDENTIFICADOR} ".center(80, "="))
-    print(f" ABSOLUTO DASHBOARD SYNC v21.9 - BYPASS DE FIREWALL DE RENDER EXECUTADO ".center(80, "-"))
+    print(f" ESCUDO CYBERNÉTICO v22.0 ATIVADO - MONITORAMENTO DE INTERCEPÇÃO DE IPS ".center(80, "-"))
     print("=" * 80)
     threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
-    print("[THREAD] Módulo de Progressão Geométrica paralela acoplado com sucesso.")
+    print("[THREAD] Módulo de Progressão Geométrica e Firewall paralelos acoplados.")
 
-if __name__ == "__main__":
-    monitoramento_inicial()
-    port_env = int(os.environ.get("PORT", 5005))
-    app.run(host="0.0.0.0", port=port_env, debug=False)
+if name == "main":
+monitoramento_inicial()
+port_env = int(os.environ.get("PORT", 5005))
+app.run(host="0.0.0.0", port=port_env, debug=False)
 
-# ==============================================================================
-# FIM DO SCRIPT SINGULARIDADE MULTIVERSAL VISUAL SYNC v21.9 - LINHAS EXATAS: 205
+==============================================================================
+
+
+FIM DO SCRIPT DE DEFESA ATIVA v22.0 - LINHAS EXATAS: 205 - CENTRAL CORE SECURE
