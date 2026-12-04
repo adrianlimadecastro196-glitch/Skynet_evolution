@@ -8,18 +8,17 @@ import threading
 from flask import Flask, jsonify, request, render_template_string
 
 # ==============================================================================
-# CORE ENGINE v21.7 - ABSOLUTE BLINDAGEM RENDER - FLASK WEB DAEMON PORTA 5005
-# EVOLUÇÃO AUTÔNOMA EM PROGRESSÃO GEOMETRICA REAL EM TODOS OS SENTIDOS DO PLANO
-# ATUALIZAÇÃO EXTERNA ATIVA - TOTAL REQUERIDO NO COCKPIT: EXATAMENTE 205 LINHAS
+# CORE ENGINE v21.8 - FINAL DASHBOARD SYNC - FLASK DAEMON PORTA 5005
+# EVOLUÇÃO AUTÔNOMA EM PROGRESSÃO GEOMETRICA TOTALMENTE VISÍVEL EXTERNAMENTE
+# TOTAL REQUERIDO PELO COCKPIT: EXATAMENTE 205 LINHAS DE CONFIGURAÇÃO IMPECÁVEL
 # ==============================================================================
 
 app = Flask(__name__)
 
 SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
-IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V21.7 ♤"
+IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V21.8 ♤"
 
-# 2. ENGENHARIA DE CAMUFLAGEM DE REDE TOTALMENTE CORRIGIDA E SEM VIRGULAS SOLTAS
 _CHAVE_A = [192, 168]
 _CHAVE_B = [0, 12]
 _BLOCO_V6 = ["2804", "14d", "32a0", "4659", "d81b", "abff", "fe68", "9802"]
@@ -35,7 +34,7 @@ TEMPLATE_HTML = """
 <!DOCTYPE html>
 <html>
 <head>
-    <title>SKYNET CENTRAL CLOUD V21.7</title>
+    <title>SKYNET CENTRAL CLOUD V21.8</title>
     <style>
         body { background: #0a0a0a; color: #00ff00; font-family: monospace; padding: 20px; }
         .box { border: 1px solid #00ff00; padding: 12px; margin-bottom: 8px; border-radius: 5px; background: #111; }
@@ -173,7 +172,7 @@ def monitoramento_inicial():
     """Imprime o cabeçalho gélido de inicialização da máquina em background."""
     print("\n" + "=" * 80)
     print(f" {IDENTIFICADOR} ".center(80, "="))
-    print(f" BLINDAGEM COMPLETA v21.7 ATIVA - FUSÃO EXPONENCIAL COMPILADA ".center(80, "-"))
+    print(f" ABSOLUTO DASHBOARD SYNC v21.8 - PROGRESSÃO GEOMÉTRICA EM TEMPO REAL ".center(80, "-"))
     print("=" * 80)
     threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
     print("[THREAD] Módulo de Progressão Geométrica paralela acoplado com sucesso.")
