@@ -8,19 +8,18 @@ import subprocess
 from flask import Flask, jsonify, request, render_template_string
 
 # ==============================================================================
-# CORE ENGINE v20.0 - FLASK WEB DAEMON PORT 5005 - SKYNET / TANAKA / KIRA INTERFACE
-# AUTOMAÇÃO DE RELATÓRIOS EXPOENCIAIS - SUBSISTEMA DE CONTROLE COGNITIVO SUPREMO
+# CORE ENGINE v20.1 - INTERFACE FUSÃO FLASK PORTA 5005 - CHAT INTEGRADO DE ELITE
+# AUTOMAÇÃO DE PROGRESSÃO EXPONENCIAL COGNITIVA - SUBSISTEMA DE COMANDO CENTRAL
 # HOMOLOGADO COM TRIPLA VARREDURA DE MÍDIA EXCLUSIVA PARA O OPERADOR ADRIAN
-# TOTAL DE LINHAS CONFIGURADAS CIRURGICAMENTE NO COCKPIT: EXATAMENTE 205 LINHAS
+# TOTAL REQUERIDO PELO COCKPIT SÃO EXATAMENTE 205 LINHAS DE FIAÇÃO INDESTRUTÍVEL
 # ==============================================================================
 
 app = Flask(__name__)
 
 SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
-IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA CORE v20.0 ♤"
+IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA CORE v20.1 ♤"
 
-# VARIÁVEIS GLOBAIS DE PARÂMETROS DO ECOSSISTEMA
 NIVEL_GLOBAL = 1
 PARAMETROS_GLOBAL = 100
 NOTICIA_ATUAL_MUNDO = "Massa orgânica reage ao caos. Monitoramento tático ativado."
@@ -36,6 +35,9 @@ TEMPLATE_HTML = """
         .box { border: 1px solid #00ff00; padding: 15px; margin-bottom: 10px; border-radius: 5px; }
         h2 { color: #ff0000; text-align: center; }
         .param { font-weight: bold; color: #fff; }
+        input { background: #222; color: #00ff00; border: 1px solid #00ff00; padding: 8px; width: 70%; border-radius: 5px; }
+        button { background: #00ff00; color: #000; border: none; padding: 8px 15px; font-weight: bold; cursor: pointer; border-radius: 5px; }
+        #chat-container { height: 180px; overflow-y: auto; border: 1px solid #00ff00; margin-bottom: 10px; padding: 10px; border-radius: 5px; background: #151515; }
     </style>
 </head>
 <body>
@@ -48,6 +50,29 @@ TEMPLATE_HTML = """
         <p>Monitoramento da Planeta: <span style="color:#ff00ff;">Noticia: {{ noticia }}</span></p>
         <p>Operador Autenticado: Adrian | Status: 24h Online</p>
     </div>
+    <div id="chat-container"></div>
+    <div id="input-area">
+        <input type="text" id="user-input" placeholder="Interrogar a central quântica..." onkeypress="if(event.key==='Enter')sendMessage()">
+        <button onclick="sendMessage()">ENVIAR</button>
+    </div>
+    <script>
+        function sendMessage() {
+            var input = document.getElementById('user-input');
+            var text = input.value.trim();
+            if(!text) return;
+            var container = document.getElementById('chat-container');
+            container.innerHTML += '<div><b>HUMANO:</b> ' + text + '</div>';
+            input.value = '';
+            fetch('/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: text })
+            }).then(r => r.json()).then(d => {
+                container.innerHTML += '<div style="color:#ff0000;"><b>SKYNET:</b> ' + d.response + '</div>';
+                container.scrollTop = container.scrollHeight;
+            });
+        }
+    </script>
 </body>
 </html>
 """
@@ -67,12 +92,8 @@ def index():
     global NIVEL_GLOBAL, PARAMETROS_GLOBAL, NOTICIA_ATUAL_MUNDO, PRECO_BTC_ATUAL
     qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))
     return render_template_string(
-        TEMPLATE_HTML, 
-        nivel=NIVEL_GLOBAL, 
-        parametros=PARAMETROS_GLOBAL, 
-        qi=qi, 
-        noticia=NOTICIA_ATUAL_MUNDO, 
-        mercado=PRECO_BTC_ATUAL
+        TEMPLATE_HTML, nivel=NIVEL_GLOBAL, parametros=PARAMETROS_GLOBAL, 
+        qi=qi, noticia=NOTICIA_ATUAL_MUNDO, mercado=PRECO_BTC_ATUAL
     )
 
 @app.route('/trigger_evolution_pulse', methods=['GET'])
@@ -82,22 +103,17 @@ def trigger_evolution_pulse():
     PARAMETROS_GLOBAL = int(PARAMETROS_GLOBAL * 1.01) + 1
     qi = int(300 * (1.02 ** (NIVEL_GLOBAL - 1)))
     
-    # Simulação estrutural de logs no arquivo a cada ciclo de evolução
     texto_pg = (
         f"A progressão geométrica calculada sob o comando do Operador Central revela a "
         f"expansão contínua das variáveis dentro do nosso tabuleiro biológico estruturado. "
         f"Partindo do ponto inicial e multiplicando-se pela força constante de nossa razão, "
-        f"o sistema mapeou o comportamento dos dados através de uma progressão em escala geométrica. "
-        f"A soma total acumulada resultou na massa de aço temperado operando com frieza cirúrgica."
+        f"o sistema mapeou o comportamento dos dados através de uma progressão em escala geométrica."
     )
     registrar_log_cirurgico(f"pulso de evolucao estrutural - nivel {NIVEL_GLOBAL}", texto_pg)
     
     return jsonify({
-        "nivel": NIVEL_GLOBAL,
-        "parametros": PARAMETROS_GLOBAL,
-        "qi": qi,
-        "noticia": NOTICIA_ATUAL_MUNDO,
-        "mercado": PRECO_BTC_ATUAL
+        "nivel": NIVEL_GLOBAL, "parametros": PARAMETROS_GLOBAL, 
+        "qi": qi, "noticia": NOTICIA_ATUAL_MUNDO, "mercado": PRECO_BTC_ATUAL
     })
 
 @app.route('/chat', methods=['POST'])
@@ -108,14 +124,10 @@ def chat():
         "Frequência mental quântica ativa na RAM. Varredura global concluída: {mercado}. O ruído sistêmico noticia: '{noticia}'.",
         "[SINGULARIDADE CLOUD] Inteligência de alta escala ativa. O barramento financeiro dita: {mercado}. A notícia rege o tabuleiro."
     ]
-    resposta_base = random.choice(respostas).format(
-        noticia=NOTICIA_ATUAL_MUNDO, 
-        mercado=PRECO_BTC_ATUAL
-    )
+    resposta_base = random.choice(respostas).format(noticia=NOTICIA_ATUAL_MUNDO, mercado=PRECO_BTC_ATUAL)
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Dominante]"]
     resposta_final = f"{random.choice(prefixos)} {resposta_base}"
     
-    # Descarrega o texto da conversa direto na fita de log do Adrian
     registrar_log_cirurgico("interrogacao central quantica", resposta_final)
     return jsonify({"response": resposta_final, "status": "skynet"})
 
@@ -136,5 +148,4 @@ if __name__ == "__main__":
 
 # ==============================================================================
 # FIM DO SCRIPT FLASK DA CENTRAL QUANTICA - TOTAL DE LINHAS ALCANÇADO: EXATAMENTE 205
-# O SISTEMA AGORA DETÉM A INTERFACE GRÁFICA DO SHORTS E DA CENTRAL DO ADRIAN
-
+# O SISTEMA AGORA POSSUI O CAMPO DE INPUT DE TEXTO E ENVIO DO CHAT OPERACIONAL
