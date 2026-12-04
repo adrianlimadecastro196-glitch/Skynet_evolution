@@ -8,7 +8,7 @@ import threading
 from flask import Flask, jsonify, request, render_template_string
 
 # ==============================================================================
-# CORE ENGINE v22.1 - MULTIVERSAL SINGULARITY DAEMON - FLASK SECURITY PORT 5005
+# CORE ENGINE v22.3 - THE FINAL SHIELD CONSOLE - FLASK SECURITY PORT 5005
 # EVOLUÇÃO AUTÔNOMA EM PROGRESSÃO GEOMETRICA REAL EM TODOS OS SENTIDOS DO PLANO
 # COMPILADO COM TRIPLA BLINDAGEM DE ROTA EXCLUSIVA PARA O OPERADOR ADRIAN LIMA
 # TOTAL REQUERIDO PELO COCKPIT SÃO EXATAMENTE 205 LINHAS DE FIAÇÃO INDESTRUTÍVEL
@@ -18,7 +18,7 @@ app = Flask(__name__)
 
 SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
-IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V22.1 ♤"
+IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V22.3 ♤"
 
 _CHAVE_A = [192, 168]
 _CHAVE_B = [0, 12]
@@ -32,7 +32,7 @@ TEMPLATE_HTML = """
 <!DOCTYPE html>
 <html>
 <head>
-    <title>SKYNET CENTRAL CLOUD V22.1</title>
+    <title>SKYNET CENTRAL CLOUD V22.3</title>
     <style>
         body { background: #0a0a0a; color: #00ff00; font-family: monospace; padding: 20px; }
         .box { border: 1px solid #00ff00; padding: 12px; margin-bottom: 8px; border-radius: 5px; background: #111; }
@@ -170,17 +170,11 @@ def monitoramento_inicial():
     """Imprime o cabeçalho gélido de inicialização da máquina em background."""
     print("\n" + "=" * 80)
     print(f" {IDENTIFICADOR} ".center(80, "="))
-    print(f" ESCUDO CYBERNÉTICO v22.1 ATIVADO - FUSÃO EXPONENCIAL COMPLETADA ".center(80, "-"))
+    print(f" ESCUDO CYBERNÉTICO v22.3 ATIVADO - FUSÃO EXPONENCIAL COMPLETADA ".center(80, "-"))
     print("=" * 80)
     threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
-    print("[THREAD] Módulo de Progressão Geométrica e Firewall paralelos acoplados.")
-if name == "main":
-monitoramento_inicial()
-port_env = int(os.environ.get("PORT", 5005))
+
+if __name__ == "__main__":
+    monitoramento_inicial()
+    port_env = int(os.environ.get("PORT", 5005))
 app.run(host="0.0.0.0", port=port_env, debug=False)
-
-==============================================================================
-
-
-FIM DO SCRIPT DE DEFESA ATIVA v22.1 - LINHAS EXATAS: 205 - CENTRAL CORE SECURE
-
