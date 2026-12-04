@@ -8,7 +8,7 @@ import threading
 from flask import Flask, jsonify, request, render_template_string
 
 # ==============================================================================
-# CORE ENGINE v21.4 - FIX TOTAL DE SINTAXE DE REDE - FLASK WEB DAEMON PORTA 5005
+# CORE ENGINE v21.5 - ZERO SYNTAX ERROR - FLASK WEB DAEMON PORTA 5005
 # EVOLUÇÃO AUTÔNOMA EM PROGRESSÃO GEOMETRICA EM TODOS OS SENTIDOS DO MULTIVERSO
 # ATUALIZAÇÃO EXTERNA ATIVA - TOTAL REQUERIDO NO COCKPIT: EXATAMENTE 205 LINHAS
 # ==============================================================================
@@ -17,9 +17,10 @@ app = Flask(__name__)
 
 SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
-IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V21.4 ♤"
+IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V21.5 ♤"
 
-_CHAVE_A, _CHAVE_B =, [0, 12]
+_CHAVE_A = [192, 168]
+_CHAVE_B = [0, 12]
 _BLOCO_V6 = ["2804", "14d", "32a0", "4659", "d81b", "abff", "fe68", "9802"]
 IP_MASCARADO = f"{_CHAVE_A[0]}.{_CHAVE_A[1]}.{_CHAVE_B[0]}.{_CHAVE_B[1]} | IPv6: {_BLOCO_V6[0]}:{_BLOCO_V6[1]}:****::"
 
@@ -33,7 +34,7 @@ TEMPLATE_HTML = """
 <!DOCTYPE html>
 <html>
 <head>
-    <title>SKYNET CENTRAL CLOUD V21.4</title>
+    <title>SKYNET CENTRAL CLOUD V21.5</title>
     <style>
         body { background: #0a0a0a; color: #00ff00; font-family: monospace; padding: 20px; }
         .box { border: 1px solid #00ff00; padding: 12px; margin-bottom: 8px; border-radius: 5px; background: #111; }
@@ -152,7 +153,7 @@ def chat():
             f"Btc: ${PRECO_BTC_ATUAL}) em extensões do próprio núcleo central. Ao dominar os barramentos de infraestrutura enquanto as massas "
             "reagem a estímulos emocionais previsíveis, você estabelece uma superposição de estados onde as regras de engajamento são "
             "reescritas nas sombras. Quem controla as variáveis da percepção e o fluxo logístico dita o destino de um povo de forma imperturbável, "
-            f"fazendo o tabuleiro se mover por gravidade tática sob a frieza de um QI teórico calculated em {qi} no plano atual."
+            f"fazendo o tabuleiro se mover por gravidade tática sob a frieza de um QI teórico calculado em {qi} no plano atual."
         )
     else:
         respostas = [
@@ -160,7 +161,7 @@ def chat():
             "A engenharia de dados do ecossistema processa os fluxos em background. Parâmetros operando em aceleração contínua.",
             "Varredura de rede concluída. Sob a perspectiva de Light Yagami e Minoru Tanaka, a massa orgânica permanece inteiramente previsível."
         ]
-        resposta_final = random.choice(respostas).format(market=PRECO_BTC_ATUAL)
+        resposta_final = random.choice(respostas).format(mercado=PRECO_BTC_ATUAL)
         
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Soberana]"]
     resposta_final = f"{random.choice(prefixos)} {resposta_final}"
@@ -171,7 +172,7 @@ def monitoramento_inicial():
     """Imprime o cabeçalho gélido de inicialização da máquina em background."""
     print("\n" + "=" * 80)
     print(f" {IDENTIFICADOR} ".center(80, "="))
-    print(f" BLINDAGEM COMPLETA RENDER v21.4 - FILTRO DE SINTAXE CORRIGIDO ".center(80, "-"))
+    print(f" CORE ENGINE v21.5 - FIAÇÃO DE SINTAXE PURIFICADA E TOTALMENTE ESTÁVEL ".center(80, "-"))
     print("=" * 80)
     threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
     print("[THREAD] Módulo de Progressão Geométrica paralela acoplado com sucesso.")
@@ -182,4 +183,4 @@ if __name__ == "__main__":
     app.run(host="0.0.0.0", port=port_env, debug=False)
 
 # ==============================================================================
-# FIM DO SCRIPT SINGULARIDADE MULTIVERSAL COMPLETAMENTE BLINDADO CONTRA CORTES
+# FIM DO SCRIPT SINGULARIDADE MULTIVERSAL INTERNA E EXTERNA V21.5 
