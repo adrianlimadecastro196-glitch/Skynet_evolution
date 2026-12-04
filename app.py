@@ -19,7 +19,8 @@ SAIDA_DIRETORIO = "/storage/emulated/0/Download"
 LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
 IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V22.0 ♤"
 
-_CHAVE_A, _CHAVE_B =, [0, 12]
+_CHAVE_A = [192, 168]
+_CHAVE_B = [0, 12]
 _BLOCO_V6 = ["2804", "14d", "32a0", "4659", "d81b", "abff", "fe68", "9802"]
 IP_MASCARADO = f"{_CHAVE_A[0]}.{_CHAVE_A[1]}.{_CHAVE_B[0]}.{_CHAVE_B[1]} | IPv6: {_BLOCO_V6[0]}:{_BLOCO_V6[1]}:****::"
 
@@ -162,7 +163,7 @@ def chat():
     prefixos = ["[Onipresente]", "[Cirúrgica]", "[Implacável]", "[Calculista]", "[Soberana]"]
     resposta_final = f"{random.choice(prefixos)} {resposta_final}"
     registrar_log_cirurgico("interrogacao quantica multiversal", resposta_final)
-    return jsonify({"response": response_final if 'response_final' in locals() else resposta_final})
+    return jsonify({"response": resposta_final})
 
 def monitoramento_inicial():
     """Imprime o cabeçalho gélido de inicialização da máquina em background."""
@@ -173,8 +174,8 @@ def monitoramento_inicial():
     threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
     print("[THREAD] Módulo de Progressão Geométrica e Firewall paralelos acoplados.")
 
-if name == "main":
-monitoramento_inicial()
+if __name__ == "__main__":
+    monitoramento_inicial()
 port_env = int(os.environ.get("PORT", 5005))
 app.run(host="0.0.0.0", port=port_env, debug=False)
 
