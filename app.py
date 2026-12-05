@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# ANTICRISTO QI INFINITO V24.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
+# SKYNET MULTIVERSAL V24.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
 import os, re, time, random, hashlib
 from flask import Flask, request, jsonify, render_template_string
 
@@ -142,11 +142,11 @@ def compose(msg, m):
     return "\n\n".join(paragraphs)
 
 TEMPLATE_HTML = """<!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ANTICRISTO QI INFINITO</title>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL</title>
 <style>
 body{background:#05070a;color:#39ff7a;font-family:monospace;margin:0;padding:12px}h1{font-size:18px;color:#ff2e4d;margin:4px 0}.box{border:1px solid #1d5c35;padding:8px;margin:8px 0}.n{font-size:20px;color:#fff}#log{height:46vh;overflow-y:auto;border:1px solid #1d5c35;padding:8px;white-space:pre-wrap}input{width:70%;background:#000;color:#39ff7a;border:1px solid #1d5c35;padding:8px}button{background:#1d5c35;color:#fff;border:0;padding:9px 14px}
 </style></head><body>
-<h1>ANTICRISTO QI INFINITO V24.0</h1>
+<h1>SKYNET MULTIVERSAL V24.0</h1>
 <div class="box">{{ label }}</div>
 <div class="box">NIVEL <span class="n" id="lv">0</span><br>
 SINAPSES (1.02^n) <span class="n" id="sy">0</span><br>
@@ -167,20 +167,20 @@ function tick(){
 }
 tick();
 setInterval(tick, 2000); // loop local: nenhum fetch periodico ao servidor
-function add(who, txt){
-  var d = document.createElement("div");
+function add(who, txt, color){
+  var d = document.createElement("div"); d.style.color = color;
   d.textContent = who + " > " + txt + "\\n";
   var l = document.getElementById("log"); l.appendChild(d); l.scrollTop = l.scrollHeight;
 }
 function send(){
   var i = document.getElementById("msg"), t = i.value.trim();
   if(!t){ return; }
-  add("OPERADOR", t); i.value = "";
+  add("OPERADOR", t, "#39ff7a"); i.value = "";
   fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({message: t})})
     .then(function(r){ return r.json(); })
-    .then(function(j){ add("MATRIZ", j.reply || j.error); })
-    .catch(function(){ add("MATRIZ", "Falha de enlace."); });
+    .then(function(j){ add("SKYNET", j.reply || j.error, "#ff2e4d"); })
+    .catch(function(){ add("SKYNET", "Falha de enlace.", "#ff2e4d"); });
 }
 document.getElementById("msg").addEventListener("keydown", function(e){
   if(e.key === "Enter"){ send(); }
