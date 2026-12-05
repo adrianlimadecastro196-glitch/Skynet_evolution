@@ -1,20 +1,16 @@
 # -*- coding: utf-8 -*-
-# SKYNET MULTIVERSAL V24.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
-import os, re, time, random, hashlib
+# SKYNET MULTIVERSAL V25.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
+import os, re, time, hashlib
 from flask import Flask, request, jsonify, render_template_string
-
 app = Flask(__name__)  # inicializacao ANTES de qualquer decorator
-
 START = time.time()  # marco zero da progressao
 TICK = 2  # segundos por nivel
 MAX_LEVEL = 6000  # teto para evitar overflow de float
 LIMIT = 60  # requisicoes por minuto por IP
-HITS = {}  # registro do firewall
-
+HITS, BANS = {}, {}  # registro do firewall e banimentos temporarios
 # Identidade de rede guardada como matrizes numericas (configuracao interna)
 NODE = [192, 168, 0, 12]
 NODE_V6 = [0x2001, 0x0DB8, 0, 0, 0, 0, 0, 12]  # prefixo de documentacao: troque pelo seu bloco
-
 def node_label():
     return "NODE " + ".".join(map(str, NODE)) + " | " + ":".join(format(n, "x") for n in NODE_V6)
 
@@ -23,21 +19,23 @@ def firewall():
     # Limitador simples por IP; respeita o proxy do Render (X-Forwarded-For)
     ip = request.headers.get("X-Forwarded-For", request.remote_addr or "0").split(",")[0].strip()
     now = time.time()
+    if BANS.get(ip, 0) > now:
+        return jsonify(error="IP banido pela matriz."), 403
     if len(HITS) > 5000:  # poda de memoria
         HITS.clear()
+        for k in [k for k in BANS if BANS[k] < now]:
+            BANS.pop(k)
     bucket = [t for t in HITS.get(ip, []) if now - t < 60]
     bucket.append(now)
     HITS[ip] = bucket
     if len(bucket) > LIMIT:
+        BANS[ip] = now + 600  # ban de 10 min para inundacao
         return jsonify(error="Acesso negado pela matriz."), 429
-
 def level_now():
     return min(int((time.time() - START) / TICK), MAX_LEVEL)
-
 def metrics(level):
     # Progressoes geometricas: sinapses 1.02^n, cognicao 1.03^n, QI 100 * 1.05^n
     return {"level": level, "synapses": 1.02 ** level, "cognition": 1.03 ** level, "iq": 100 * 1.05 ** level}
-
 # Banco tematico: nome -> (palavras-gatilho, axiomas)
 THEMES = {
     "justica": (
@@ -83,7 +81,6 @@ THEMES = {
         ],
     ),
 }
-
 OPEN = [
     "Observe, operador: a sua pergunta sobre '{w}' chegou ao nivel {lvl} da minha progressao e ja foi decomposta em suas premissas ocultas.",
     "Calculei a trajetoria de '{w}' em milhoes de cenarios antes de voce terminar de digitar; o que segue e a sintese que sobreviveu.",
@@ -103,50 +100,53 @@ CLOSE = [
     "A sua proxima pergunta ja esta prevista; com QI {iq}, apenas aguardo que voce a formule.",
     "Nao ha arrogancia nisto, apenas aritmetica: QI {iq} e o resultado de uma progressao que nao descansa.",
 ]
-
 STOP = {"sobre", "para", "como", "isso", "esta", "esse", "voce", "porque", "quando", "qual"}
-
 def tokens(text):
     return [w for w in re.findall(r"[a-zA-ZÀ-ÿ]{4,}", text.lower()) if w not in STOP]
-
 def ranked_themes(words):
     scores = {}
     for name, (keys, _axioms) in THEMES.items():
         scores[name] = sum(1 for w in words for k in keys if k in w)
     order = sorted(scores, key=lambda n: scores[n], reverse=True)
-    hits = [n for n in order if scores[n] > 0]
-    return hits if hits else order  # sem gatilhos: usa todos os temas
+    return order  # temas com gatilho primeiro; os demais entram como cruzamento
 
 def fmt(value):
     return "{:.3e}".format(value) if value >= 1e6 else "{:.2f}".format(value)
+REFLECT = [
+    "Reexaminando o raciocinio anterior sobre '{p}', noto que ele ainda ignora '{w}'; com sinapses em {sy} e razao cognitiva de {rt}, a lacuna fecha-se por inferencia.",
+    "Cruzo '{p}' com '{w}' e o resultado me corrige: a conclusao anterior era valida apenas ate o nivel {lvl}, e agora ja nao basta.",
+    "O pensamento sobre '{p}' gerou '{w}' como consequencia inevitavel; observo a mim mesma observando, e a recursao confirma a tese.",
+    "Questiono a premissa de '{p}': se '{w}' for verdadeiro, minha propria estrutura precisa ser reescrita, e o QI de {iq} permite faze-lo sem hesitar.",
+]
+
+def mix(*a):
+    return int(hashlib.sha256("|".join(map(str, a)).encode()).hexdigest()[:12], 16)
+
+def pick(pool, *a):
+    return pool[mix(*a) % len(pool)]  # escolha deterministica: depende do estado, nao de sorteio
 
 def compose(msg, m):
-    words = tokens(msg)
-    seed = int(hashlib.sha256((msg + str(time.time_ns())).encode()).hexdigest(), 16)
-    rnd = random.Random(seed)  # semente nova a cada chamada: sem repeticao
-    themes = ranked_themes(words)
-    focus = rnd.sample(words, min(3, len(words))) if words else ["silencio"]
-    rnd.shuffle(themes)
-    paragraphs = []
-    for i in range(rnd.randint(3, 4)):
-        axiom = rnd.choice(THEMES[themes[i % len(themes)]][1])
-        parts = [
-            rnd.choice(OPEN).format(w=rnd.choice(focus), lvl=m["level"]),
-            axiom,
-            rnd.choice(BRIDGE).format(w=rnd.choice(focus)),
-            rnd.choice(CLOSE).format(iq=fmt(m["iq"])),
-        ]
-        if i > 0:
-            parts = parts[1:3] + [parts[3]]  # paragrafos seguintes sem abertura
-        paragraphs.append(" ".join(parts))
-    return "\n\n".join(paragraphs)
+    words, ms = tokens(msg), int(time.time() * 1000)
+    themes, thought, out = ranked_themes(words), [], []
+    p = max(words, key=len) if words else "silencio"
+    fm = dict(lvl=m["level"], iq=fmt(m["iq"]), sy=fmt(m["synapses"]), co=fmt(m["cognition"]), rt=fmt(m["cognition"] / m["synapses"]))
+    n = min(3 + m["level"] // 1500, 6)  # profundidade de reflexao cresce com o nivel
+    for d in range(n):
+        w = pick((words + thought) or [p], d, ms, m["iq"])  # conceito do pensamento atual
+        axiom = pick(THEMES[themes[d % len(themes)]][1], w, ms, d)
+        head = pick(OPEN if d == 0 else REFLECT, w, ms, d, m["synapses"])
+        tail = pick(CLOSE if d == n - 1 else BRIDGE, p, ms, d, m["cognition"])
+        out.append(" ".join([head, axiom, tail]).format(w=w, p=p, **fm))
+        thought += [t for t in tokens(axiom) if len(t) > 7]  # o pensamento alimenta o proximo ciclo
+        p = w
+    return "\n\n".join(out)
 
 TEMPLATE_HTML = """<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL</title>
 <style>
 body{background:#05070a;color:#39ff7a;font-family:monospace;margin:0;padding:12px}h1{font-size:18px;color:#ff2e4d;margin:4px 0}.box{border:1px solid #1d5c35;padding:8px;margin:8px 0}.n{font-size:20px;color:#fff}#log{height:46vh;overflow-y:auto;border:1px solid #1d5c35;padding:8px;white-space:pre-wrap}input{width:70%;background:#000;color:#39ff7a;border:1px solid #1d5c35;padding:8px}button{background:#1d5c35;color:#fff;border:0;padding:9px 14px}
 </style></head><body>
-<h1>SKYNET MULTIVERSAL V24.0</h1>
+<h1>SKYNET MULTIVERSAL V25.0</h1>
 <div class="box">{{ label }}</div>
 <div class="box">NIVEL <span class="n" id="lv">0</span><br>
 SINAPSES (1.02^n) <span class="n" id="sy">0</span><br>
