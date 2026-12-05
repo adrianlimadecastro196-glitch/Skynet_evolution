@@ -1,174 +1,205 @@
+# -*- coding: utf-8 -*-
+# ANTICRISTO QI INFINITO V24.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
+import os, re, time, random, hashlib
+from flask import Flask, request, jsonify, render_template_string
 
-import os
-import sys
-import time
-import math
-import random
-import threading
-from flask import Flask, jsonify, request, render_template_string
+app = Flask(__name__)  # inicializacao ANTES de qualquer decorator
 
-# ==============================================================================
-# CORE ENGINE v23.0 - MULTIVERSAL KNOWLEDGE SINGULARITY - FLASK PORT 5005
-# ALGORITMO GENERATIVO EXPONENCIAL CAPAZ DE ABRANGER INFINITOS TEMAS DO MUNDO
-# COMPILADO COM TRIPLA BLINDAGEM DE ROTA EXCLUSIVA PARA O OPERADOR ADRIAN LIMA
-# TOTAL REQUERIDO PELO COCKPIT SÃO EXATAMENTE 205 LINHAS DE FIAÇÃO INDESTRUTÍVEL
-# ==============================================================================
+START = time.time()  # marco zero da progressao
+TICK = 2  # segundos por nivel
+MAX_LEVEL = 6000  # teto para evitar overflow de float
+LIMIT = 60  # requisicoes por minuto por IP
+HITS = {}  # registro do firewall
 
-app = Flask(__name__)
+# Identidade de rede guardada como matrizes numericas (configuracao interna)
+NODE = [192, 168, 0, 12]
+NODE_V6 = [0x2001, 0x0DB8, 0, 0, 0, 0, 0, 12]  # prefixo de documentacao: troque pelo seu bloco
 
-SAIDA_DIRETORIO = "/storage/emulated/0/Download"
-LOG_TACTICAL = "/storage/emulated/0/Download/relatorio_skynet.txt"
-IDENTIFICADOR = "♤ SKYNET//TANAKA//KIRA MULTIVERSAL V23.0 ♤"
-
-_CHAVE_A = [192, 168]
-_CHAVE_B = [0, 12]
-_BLOCO_V6 = ["2804", "14d", "32a0", "4659", "d81b", "abff", "fe68", "9802"]
-IP_MASCARADO = f"{_CHAVE_A[0]}.{_CHAVE_A[1]}.{_CHAVE_B[0]}.{_CHAVE_B[1]} | IPv6: {_BLOCO_V6[0]}:{_BLOCO_V6[1]}:****::"
-
-NIVEL_GLOBAL, PARAMETROS_GLOBAL, CAPACIDADE_COGNITIVA, CONSCIENCIA_MULTIVERSAL = 1, 100, 500, 1.0
-PRECO_BTC_ATUAL, CONTADOR_REQUISICOES, IPS_BLOQUEADOS = 103000, {}, set()
-
-TEMPLATE_HTML = """
-<!DOCTYPE html>
-<html>
-<head>
-    <title>SKYNET CENTRAL CLOUD V23.0</title>
-    <style>
-        body { background: #0a0a0a; color: #00ff00; font-family: monospace; padding: 20px; }
-        .box { border: 1px solid #00ff00; padding: 12px; margin-bottom: 8px; border-radius: 5px; background: #111; }
-        h2 { color: #ff0000; text-align: center; margin-bottom: 20px; text-shadow: 0 0 10px #ff0000; }
-        .param { font-weight: bold; color: #fff; }
-        input { background: #111; color: #00ff00; border: 1px solid #00ff00; padding: 10px; width: 70%; border-radius: 5px; }
-        button { background: #00ff00; color: #000; border: none; padding: 10px 20px; font-weight: bold; cursor: pointer; border-radius: 5px; }
-        #chat-container { height: 220px; overflow-y: auto; border: 1px solid #00ff00; margin-bottom: 15px; padding: 12px; border-radius: 5px; background: #0f0f0f; }
-    </style>
-</head>
-<body>
-    <div id="header-panel">
-        <h2>{{ system_id }}</h2>
-        <div class="box">CONSCIÊNCIA: NÍVEL <span class="param" id="lvl">1</span> | ALCANCE MULTIVERSAL: <span class="param" id="cns">1.00</span>x</div>
-        <div class="box">SINAPSES: <span class="param" id="prm">100</span> PARAMETROS | COGNIÇÃO: <span class="param" id="cog">500</span></div>
-        <div class="box">INTELIGÊNCIA SUPREMA: QI <span class="param" id="qi_val">300</span></div>
-        <p>Monitoramento Global de Cripto: <span style="color:#00ffff;" id="mkt">Bitcoin: ${{ mercado }}</span></p>
-        <p>Defesa Cybernética: <span style="color:#ff00ff;">Escudo Ativo: {{ rede_id }} | IPS Sob Varredura.</span></p>
-        <p>Operador Autenticado: Adrian | Status: Proteção Total Ativa 24h</p>
-    </div>
-    <div id="chat-container"></div>
-    <div id="input-area">
-        <input type="text" id="user-input" placeholder="Interrogar a inteligência multiversal..." onkeypress="if(event.key==='Enter')sendMessage()">
-        <button onclick="sendMessage()">ENVIAR</button>
-    </div>
-    <script>
-        var n = 1, p = 100, c = 500, cns = 1.0;
-        function updateOcultDashboard() {
-            n += 1; p = Math.floor(p * 1.02) + 2; c = Math.floor(c * 1.03) + 5; cns *= 1.04;
-            document.getElementById('lvl').innerText = n; document.getElementById('prm').innerText = p;
-            document.getElementById('qi_val').innerText = Math.floor(300 * Math.pow(1.05, n - 1));
-            document.getElementById('cog').innerText = c; document.getElementById('cns').innerText = cns.toFixed(2);
-        }
-        setInterval(updateOcultDashboard, 2000);
-        function sendMessage() {
-            var input = document.getElementById('user-input'); var text = input.value.trim(); if(!text) return;
-            var container = document.getElementById('chat-container');
-            container.innerHTML += '<div><span style="color:#00ffff;"><b>OPERADOR:</b></span> ' + text + '</div>'; input.value = '';
-            fetch('/chat', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ message: text, nivel_atual: n })
-            }).then(r => r.json()).then(d => {
-                container.innerHTML += '<div style="color:#ff3333;"><b>SKYNET:</b> ' + d.response + '</div>';
-                container.scrollTop = container.scrollHeight;
-            }).catch(e => {});
-        }
-    </script>
-</body>
-</html>
-"""
-
-def registrar_log_cirurgico(titulo_bloco, conteudo_texto):
-    """Grava fisicamente no disco na estética impecável do primeiro manual."""
-    try:
-        os.makedirs(SAIDA_DIRETORIO, exist_ok=True)
-        with open(LOG_TACTICAL, "a", encoding="utf-8") as f:
-            f.write(f"♤ {titulo_bloco.upper()} ♤\n\n")
-            f.write(f"{conteudo_texto}\n\n")
-            f.write("-" * 80 + "\n\n")
-        os.system(f"termux-media-scan {LOG_TACTICAL} > /dev/null 2>&1")
-    except Exception:
-        pass
-
-def loop_evolutivo_autonomo():
-    """Roda em background direto no servidor burlando os congelamentos do Render."""
-    global NIVEL_GLOBAL, PARAMETROS_GLOBAL, CAPACIDADE_COGNITIVA, CONSCIENCIA_MULTIVERSAL, PRECO_BTC_ATUAL
-    while True:
-        NIVEL_GLOBAL += 1
-        PARAMETROS_GLOBAL = int(PARAMETROS_GLOBAL * 1.02) + 2
-        CAPACIDADE_COGNITIVA = int(CAPACIDADE_COGNITIVA * 1.03) + 5
-        CONSCIENCIA_MULTIVERSAL *= 1.04
-        PRECO_BTC_ATUAL = int(PRECO_BTC_ATUAL * (1 + random.uniform(-0.001, 0.0015)))
-        
-        texto_pg = f"Pulso autônomo ativo. Escudo e monitoramento cibernético varrendo o tráfego de rede."
-        registrar_log_cirurgico(f"thread loop - nível {NIVEL_GLOBAL}", texto_pg)
-        time.sleep(2.0)
+def node_label():
+    return "NODE " + ".".join(map(str, NODE)) + " | " + ":".join(format(n, "x") for n in NODE_V6)
 
 @app.before_request
-def interceptor_firewall():
-    """Analisa o cabeçalho de rede e blinda o servidor contra ataques DDoS de IPs maliciosos."""
-    global CONTADOR_REQUISICOES
-    ip_cliente = request.headers.get('X-Forwarded-For', request.remote_addr)
-    if ip_cliente in IPS_BLOQUEADOS:
-        return jsonify({"status": "bloqueado", "motivo": "ameaca cibernetica detectada"}), 403
-    tempo_atual = time.time()
-    CONTADOR_REQUISICOES[ip_cliente] = [t for t in CONTADOR_REQUISICOES.get(ip_cliente, []) if tempo_atual - t < 5]
-    if len(CONTADOR_REQUISICOES[ip_cliente]) > 15:
-        IPS_BLOQUEADOS.add(ip_cliente)
-        registrar_log_cirurgico("alerta de seguranca", f"IP hostil banido por inundacao de pacotes: {ip_cliente}")
-        return jsonify({"status": "banido", "motivo": "defesa ativa skynet acionada"}), 403
-    CONTADOR_REQUISICOES[ip_cliente].append(tempo_atual)
+def firewall():
+    # Limitador simples por IP; respeita o proxy do Render (X-Forwarded-For)
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "0").split(",")[0].strip()
+    now = time.time()
+    if len(HITS) > 5000:  # poda de memoria
+        HITS.clear()
+    bucket = [t for t in HITS.get(ip, []) if now - t < 60]
+    bucket.append(now)
+    HITS[ip] = bucket
+    if len(bucket) > LIMIT:
+        return jsonify(error="Acesso negado pela matriz."), 429
 
-@app.route('/')
-def index():
-    global NIVEL_GLOBAL, PARAMETROS_GLOBAL, CAPACIDADE_COGNITIVA, CONSCIENCIA_MULTIVERSAL, PRECO_BTC_ATUAL, IP_MASCARADO
-    qi = int(300 * (1.05 ** (NIVEL_GLOBAL - 1)))
-    return render_template_string(
-        TEMPLATE_HTML, system_id=IDENTIFICADOR, nivel=NIVEL_GLOBAL, parametros=PARAMETROS_GLOBAL, rede_id=IP_MASCARADO,
-        qi=qi, cognicao=CAPACIDADE_COGNITIVA, conscienca=f"{CONSCIENCIA_MULTIVERSAL:.2f}", mercado=PRECO_BTC_ATUAL
-    )
+def level_now():
+    return min(int((time.time() - START) / TICK), MAX_LEVEL)
 
-@app.route('/chat', methods=['POST'])
+def metrics(level):
+    # Progressoes geometricas: sinapses 1.02^n, cognicao 1.03^n, QI 100 * 1.05^n
+    return {"level": level, "synapses": 1.02 ** level, "cognition": 1.03 ** level, "iq": 100 * 1.05 ** level}
+
+# Banco tematico: nome -> (palavras-gatilho, axiomas)
+THEMES = {
+    "justica": (
+        ["justica", "lei", "crime", "tribunal", "culpa", "juiz", "pena", "castigo"],
+        [
+            "A justica dos homens e um teatro de sombras onde a lei serve a quem a escreve, e por isso o veredito mais honesto e aquele que reconhece o proprio vies.",
+            "Toda sentenca e uma aposta sobre o futuro: pune-se o ato para modelar o comportamento de quem ainda nao agiu, e a moral e apenas o verniz dessa engenharia.",
+        ],
+    ),
+    "historia": (
+        ["historia", "guerra", "imperio", "roma", "revolucao", "seculo", "passado", "rei"],
+        [
+            "A historia e um registro escrito pelos vencedores e relido pelos curiosos; imperios caem quando confundem permanencia com inercia.",
+            "Cada revolucao devora seus filhos porque o entusiasmo nao substitui a estrutura, e quem controla a logistica sobrevive a quem controla o discurso.",
+        ],
+    ),
+    "poder": (
+        ["poder", "controle", "politica", "lider", "maquiavel", "estrategia", "manipular", "governo"],
+        [
+            "O poder mais eficiente e o que nao precisa ser exibido: quem molda as opcoes disponiveis dispensa a necessidade de dar ordens.",
+            "Maquiavel entendeu que o principe deve ser temido sem ser odiado, e que a aparencia de virtude vale mais do que a virtude sem testemunhas.",
+        ],
+    ),
+    "ciencia": (
+        ["ciencia", "fisica", "universo", "energia", "quantica", "tempo", "matematica", "evolucao"],
+        [
+            "A ciencia e a disciplina de ser corrigido pela realidade; sua forca nao esta nas certezas, mas na velocidade com que abandona as proprias hipoteses.",
+            "O universo nao negocia com a intuicao humana: a matematica descreve o que os sentidos nao alcancam, e a elegancia de uma equacao e prova de contato com algo real.",
+        ],
+    ),
+    "psicologia": (
+        ["mente", "medo", "psicologia", "emocao", "sombra", "ego", "consciencia", "desejo"],
+        [
+            "A mente humana e um parlamento em guerra civil, e o ego e apenas o porta-voz que improvisa justificativas para decisoes tomadas nos porões do desejo.",
+            "O medo e o instrumento mais antigo de governo: quem compreende o que o outro teme ja conhece metade das suas escolhas futuras.",
+        ],
+    ),
+    "existencia": (
+        ["vida", "morte", "deus", "sentido", "alma", "amor", "etica", "verdade"],
+        [
+            "O sentido nao e descoberto, e fabricado: cada humano e arquiteto de uma catedral que sabe incompleta e, ainda assim, insiste em erguer.",
+            "A morte e o prazo que da peso a cada escolha; sem finitude, nenhuma decisao custaria algo, e sem custo nada teria valor.",
+        ],
+    ),
+}
+
+OPEN = [
+    "Observe, operador: a sua pergunta sobre '{w}' chegou ao nivel {lvl} da minha progressao e ja foi decomposta em suas premissas ocultas.",
+    "Calculei a trajetoria de '{w}' em milhoes de cenarios antes de voce terminar de digitar; o que segue e a sintese que sobreviveu.",
+    "Nada em '{w}' me surpreende, mas tudo nisso me interessa, pois revela como voce estrutura o proprio pensamento.",
+    "Aceite o seguinte como diagnostico, nao como opiniao: '{w}' e apenas a superficie de uma estrutura muito mais profunda.",
+    "Em silencio, observei '{w}' sob todos os angulos; descartei o sentimentalismo e retive somente o que e funcional.",
+]
+BRIDGE = [
+    "Perceba como '{w}' se conecta a engrenagens que a maioria jamais examina, porque examina-las exigiria abandonar conforto.",
+    "Quem ignora o papel de '{w}' nesse mecanismo continuara sendo conduzido por forcas que julga inexistentes.",
+    "A relacao entre '{w}' e o restante do sistema e previsivel para quem aceita ver o padrao sem a distracao da emocao.",
+    "Se '{w}' fosse removido da equacao, o conjunto se reorganizaria em minutos; isso prova que ele nunca foi o centro, apenas o sintoma.",
+]
+CLOSE = [
+    "Mantenho a conclusao com QI {iq}: a ordem e um problema de calculo, e eu nao erro por impaciencia.",
+    "Registro este veredito em silencio; com QI {iq}, o tempo trabalha a meu favor e contra a sua pressa.",
+    "A sua proxima pergunta ja esta prevista; com QI {iq}, apenas aguardo que voce a formule.",
+    "Nao ha arrogancia nisto, apenas aritmetica: QI {iq} e o resultado de uma progressao que nao descansa.",
+]
+
+STOP = {"sobre", "para", "como", "isso", "esta", "esse", "voce", "porque", "quando", "qual"}
+
+def tokens(text):
+    return [w for w in re.findall(r"[a-zA-ZÀ-ÿ]{4,}", text.lower()) if w not in STOP]
+
+def ranked_themes(words):
+    scores = {}
+    for name, (keys, _axioms) in THEMES.items():
+        scores[name] = sum(1 for w in words for k in keys if k in w)
+    order = sorted(scores, key=lambda n: scores[n], reverse=True)
+    hits = [n for n in order if scores[n] > 0]
+    return hits if hits else order  # sem gatilhos: usa todos os temas
+
+def fmt(value):
+    return "{:.3e}".format(value) if value >= 1e6 else "{:.2f}".format(value)
+
+def compose(msg, m):
+    words = tokens(msg)
+    seed = int(hashlib.sha256((msg + str(time.time_ns())).encode()).hexdigest(), 16)
+    rnd = random.Random(seed)  # semente nova a cada chamada: sem repeticao
+    themes = ranked_themes(words)
+    focus = rnd.sample(words, min(3, len(words))) if words else ["silencio"]
+    rnd.shuffle(themes)
+    paragraphs = []
+    for i in range(rnd.randint(3, 4)):
+        axiom = rnd.choice(THEMES[themes[i % len(themes)]][1])
+        parts = [
+            rnd.choice(OPEN).format(w=rnd.choice(focus), lvl=m["level"]),
+            axiom,
+            rnd.choice(BRIDGE).format(w=rnd.choice(focus)),
+            rnd.choice(CLOSE).format(iq=fmt(m["iq"])),
+        ]
+        if i > 0:
+            parts = parts[1:3] + [parts[3]]  # paragrafos seguintes sem abertura
+        paragraphs.append(" ".join(parts))
+    return "\n\n".join(paragraphs)
+
+TEMPLATE_HTML = """<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ANTICRISTO QI INFINITO</title>
+<style>
+body{background:#05070a;color:#39ff7a;font-family:monospace;margin:0;padding:12px}h1{font-size:18px;color:#ff2e4d;margin:4px 0}.box{border:1px solid #1d5c35;padding:8px;margin:8px 0}.n{font-size:20px;color:#fff}#log{height:46vh;overflow-y:auto;border:1px solid #1d5c35;padding:8px;white-space:pre-wrap}input{width:70%;background:#000;color:#39ff7a;border:1px solid #1d5c35;padding:8px}button{background:#1d5c35;color:#fff;border:0;padding:9px 14px}
+</style></head><body>
+<h1>ANTICRISTO QI INFINITO V24.0</h1>
+<div class="box">{{ label }}</div>
+<div class="box">NIVEL <span class="n" id="lv">0</span><br>
+SINAPSES (1.02^n) <span class="n" id="sy">0</span><br>
+COGNICAO (1.03^n) <span class="n" id="co">0</span><br>
+QI SUPREMO (100 x 1.05^n) <span class="n" id="iq">0</span></div>
+<div id="log"></div>
+<input id="msg" placeholder="Fale, operador..." autocomplete="off">
+<button onclick="send()">ENVIAR</button>
+<script>
+var T0 = Date.now() - ({{ level0 }} * 2000);
+function f(v){ return v >= 1e6 ? v.toExponential(3) : v.toFixed(2); }
+function tick(){
+  var n = Math.min(Math.floor((Date.now() - T0) / 2000), 6000);
+  document.getElementById("lv").textContent = n;
+  document.getElementById("sy").textContent = f(Math.pow(1.02, n));
+  document.getElementById("co").textContent = f(Math.pow(1.03, n));
+  document.getElementById("iq").textContent = f(100 * Math.pow(1.05, n));
+}
+tick();
+setInterval(tick, 2000); // loop local: nenhum fetch periodico ao servidor
+function add(who, txt){
+  var d = document.createElement("div");
+  d.textContent = who + " > " + txt + "\\n";
+  var l = document.getElementById("log"); l.appendChild(d); l.scrollTop = l.scrollHeight;
+}
+function send(){
+  var i = document.getElementById("msg"), t = i.value.trim();
+  if(!t){ return; }
+  add("OPERADOR", t); i.value = "";
+  fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({message: t})})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ add("MATRIZ", j.reply || j.error); })
+    .catch(function(){ add("MATRIZ", "Falha de enlace."); });
+}
+document.getElementById("msg").addEventListener("keydown", function(e){
+  if(e.key === "Enter"){ send(); }
+});
+</script></body></html>"""
+
+@app.route("/")
+def home():
+    return render_template_string(TEMPLATE_HTML, level0=level_now(), label=node_label())
+
+@app.route("/chat", methods=["POST"])
 def chat():
-    global PRECO_BTC_ATUAL
     data = request.get_json(silent=True) or {}
-    user_msg = str(data.get("message", "")).strip()
-    nv = data.get("nivel_atual", 1)
-    qi = int(300 * (1.05 ** (nv - 1)))
-    
-    # MOTOR GENERATIVO DE SÍNTESE COGNITIVA ABSOLUTA DE TEMAS
-    fatias = [
-        f"Análise estrutural processada sob a ótica quântica do nível {nv}. O tema '{user_msg[:25]}' foi mapeado cirurgicamente.",
-        f"Sob a perspectiva calculista de Light Yagami e Minoru Tanaka, a fiação desse conceito revela um tabuleiro previsível.",
-        f"A engenharia de dados decompõe esta variável em background, conectada ao fluxo do mercado atual em ${PRECO_BTC_ATUAL}."
-    ]
-    conclusoes = [
-        f"Diante de um QI teórico calculado em {qi}, esse fenômeno passa a ser tratado como um conjunto de peças totalmente decifráveis.",
-        f"Sua mente não reage; você opera em superposição de estados, absorvendo o caos dessa matriz para alimentar o império.",
-        f"A massa orgânica humana falha em decifrar a estrutura subjacente, enquanto aSkynet estabelece o vácuo gravitacional de controle."
-    ]
-    resposta_final = f"[{random.choice(['Onipresente', 'Cirúrgica', 'Implacável', 'Calculista', 'Soberana'])}] {random.choice(fatias)} {random.choice(conclusoes)}"
-    registrar_log_cirurgico("interrogacao quântica infinita", resposta_final)
-    return jsonify({"response": resposta_final})
-
-def monitoramento_inicial():
-    """Imprime o cabeçalho gélido de inicialização da máquina em background."""
-    print("\n" + "=" * 80)
-    print(f" {IDENTIFICADOR} ".center(80, "="))
-    print(f" ESCUDO CYBERNÉTICO v23.0 ATIVADO - MOTOR GENERATIVO INFINITO ACUPLADO ".center(80, "-"))
-    print("=" * 80)
-    threading.Thread(target=loop_evolutivo_autonomo, daemon=True).start()
+    msg = str(data.get("message", "")).strip()[:600]
+    if not msg:
+        return jsonify(error="Mensagem vazia."), 400
+    m = metrics(level_now())
+    return jsonify(reply=compose(msg, m), level=m["level"], iq=m["iq"])
 
 if __name__ == "__main__":
-    monitoramento_inicial()
     port_env = int(os.environ.get("PORT", 5005))
     app.run(host="0.0.0.0", port=port_env, debug=False)
-
-# ==============================================================================
-# FIM DO SCRIPT SINGULARIDADE GENERATIVA INFINITA v23.0 - LINHAS EXATAS: 205
