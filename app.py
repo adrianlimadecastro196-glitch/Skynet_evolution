@@ -1,9 +1,9 @@
 import os, re, json, time, math, random, threading, unicodedata
 from flask import Flask, request, jsonify, Response
-# SKYNET MULTIVERSAL v31.0 - conversa fria com REFLECT medido + gerador de audio subliminal resiliente
+# SKYNET MULTIVERSAL v31.1 - conversa fria com REFLECT medido + gerador de audio subliminal resiliente
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8192
-VERSAO = "31.0"
+VERSAO = "31.1"
 LOCK_FW, LOCK_MEM = threading.Lock(), threading.Lock()
 HITS, BANS, STRIKES = {}, {}, {}
 MEM_FILE = os.environ.get("MEM_FILE", "memoria_skynet.json")
@@ -97,7 +97,7 @@ def blocked(t):
     n = norm(t)
     return any(b in n for b in BLOCK)
 NEGA = "Processo negado: esse tema envolve risco à integridade física e está fora do tabuleiro."
-AJUDA = "Fria e utilitária em partes iguais. Converse comigo sobre qualquer tema, ou peça o instrumento: 'subliminal de foco por 60 minutos' (opcional: '60 afirmações', de 24 a 96). Temas prontos: foco, disciplina, persuasão, linguagem corporal, psicologia sombria, energia, Light Yagami. Para tema novo use 'áudio sobre ...'."
+AJUDA = "Fria e utilitária em partes iguais. Converse comigo sobre qualquer tema, ou peça o instrumento: 'subliminal de foco por 60 minutos' (opcional: '60 afirmações', de 24 a 96). Temas prontos: foco, disciplina, persuasão, linguagem corporal, psicologia sombria, energia, Light Yagami. Para personagem ou tema novo use 'áudio sobre ...' (ex.: 'áudio sobre Ayanokoji Kiyotaka + sala branca')."
 # ===================== THEMES (pools combinatorios, separador "|") =====================
 # T(titulo, gatilhos, vp=1a pessoa, tp=3a pessoa, ng=acao rejeitada, id=identidade, cd=pressao, an=ancoras, ph=teses, rf=refinamentos)
 def T(t, g, vp, tp, ng, i, cd, an, ph, rf): return dict(t=t, g=P(g), vp=P(vp), tp=P(tp), ng=P(ng), id=P(i), cd=P(cd), an=P(an), ph=P(ph), rf=P(rf))
@@ -212,6 +212,8 @@ ARQ = {
  "o raciocínio frio e preciso em plena operação|a inteligência estratégica em estado puro|a lógica que atravessa a confusão",
  "Minha inteligência é rápida, profunda e disciplinada, e eu a aplico com precisão cirúrgica.|Eu enxergo estrutura onde os outros veem confusão.|Meu raciocínio permanece frio, claro e estável sob qualquer pressão.|Eu penso melhor a cada dia, e cada decisão afia ainda mais minha mente."),
 }
+ADJ = {"light": ("frio|calculista|estratégico|lúcido|metódico|racional", "Light Yagami"), "ayanokoji": ("frio|observador|metódico|imperturbável|calculista|discreto", "Ayanokoji Kiyotaka"), "lelouch": ("estratégico|carismático|ousado|calculista|determinado|visionário", "Lelouch"), "sherlock": ("observador|analítico|lógico|perspicaz|metódico|curioso", "Sherlock Holmes"), "lider": ("firme|sereno|decidido|confiável|inspirador|responsável", ""), "estrategista": ("lúcido|calculista|preciso|analítico|metódico|racional", "")}
+for k, (ad, nm) in ADJ.items(): ARQ[k]["ad"], ARQ[k]["nome"] = P(ad), nm
 def fundir(ds, titulo):
     r = {k: list(dict.fromkeys(x for d in ds for x in d.get(k, []))) for k in ("vp", "tp", "ng", "id", "cd", "an", "ph", "rf")}
     r["t"] = titulo
@@ -233,21 +235,41 @@ def limpa(f):
     return f[:1].upper() + f[1:]
 def valida(f): return 6 <= len(palavras(f)) <= 45 and not RUIDO.search(f) and not re.search(r"\b(\w+)\s+\1\b", f, re.I)
 def parecida(x, y): return len(x & y) / max(1, len(x | y)) > 0.55
+# PERSONAGEM -> identificacao ("eu sou ... tao frio quanto ele") | CONTEXTO -> treino/incorporacao | nunca "eu estudo/amo X"
+NOMES = P("Eu sou {N}, e sou tão {ad} e {ad2} quanto ele.|Eu me torno {ad} como {N}, e isso se vê no meu olhar.|Eu {v}, exatamente como {N}.|Minha mente funciona como a de {N}: eu {v}.|{N} vive em mim, e eu {v}.|Eu penso, decido e me movo como {N}, {ad} e {ad2} em qualquer situação.|Eu incorporo a mentalidade de {N}, e por isso eu {v}.|{ab} eu sou {N}: {ad}, {ad2} e inabalável.|Eu sou {N}, {ad} por natureza e {ad2} por escolha.")
+CTXT = P("Eu treino {emC}, e estou me tornando {ad} como {N}.|{emC}, eu me torno {ad}, {ad2} e inabalável como {N}.|Tudo o que {aC} exige de mim eu cumpro, e isso molda minha mente à imagem de {N}.|Eu {v}, e é assim que {aC} me transforma em {N}.|Cada dia {emC} me deixa mais {ad} e mais {ad2}, como {N}.")
+EMBT = P("Eu me torno, a cada respiração, a essência de {C}.|{C} deixa de ser algo que eu busco e passa a ser quem eu sou.|Tudo o que {aC} representa já vive em mim.|Eu carrego {C} na postura, no olhar e na forma de pensar.|Minha mente já opera sob a lógica de {C}.|Eu encarno {C}, e isso se vê em cada decisão que tomo.|Eu {v}, e assim eu encarno {C}.|{ab} eu encarno {C}.|Eu encarno {C} sempre que {cd}.|Quanto mais {cd}, mais eu me torno a essência de {C}.")
+FEM = set(P("mente|noite|parte|fonte|ponte|morte|sorte|gente|lente|chave|carne|ordem|paz|luz|voz|cruz|vez|imagem|viagem|coragem|origem|linguagem"))
+MASC = set(P("dia|mapa|problema|sistema|tema|programa|planeta|clima|drama|idioma|trauma|cinema"))
+def art(c):
+    w = norm(c.split()[0]); pl = len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "is", "us")); b = w[:-1] if pl else w
+    f = b in FEM or (b not in MASC and b.endswith(("a", "ade", "cao", "sao", "gem")))
+    return dict(aC=(("as " if pl else "a ") if f else ("os " if pl else "o ")) + c, emC=(("nas " if pl else "na ") if f else ("nos " if pl else "no ")) + c)
+def sorteia(d):
+    pe, cx, r = bool(d.get("pers")), bool(d.get("ctx")), random.random()
+    if pe and cx: return random.choice(CTXT if r < .4 else NOMES if r < .75 else MODELOS)
+    if pe: return random.choice(NOMES if r < .7 else MODELOS)
+    if cx: return random.choice(EMBT if r < .6 else MODELOS)
+    return random.choice(MODELOS)
 def preencher(m, d):
     a, b = random.sample(d["vp"], 2)
     mp = dict(a=a, b=b, v=random.choice(d["vp"]), tp=random.choice(d["tp"]), ng=random.choice(d["ng"]), id=random.choice(d["id"]), cd=random.choice(d["cd"]), ab=random.choice(ABER), c=random.choice(CONE))
+    if d.get("pers"):
+        mp["N"], ads = random.choice(d["pers"]); mp["ad"], mp["ad2"] = random.sample(ads, 2)
+    if d.get("ctx"):
+        mp["C"] = random.choice(d["ctx"]); mp.update(art(mp["C"]))
     return limpa(re.sub(r"\{(\w+)\}", lambda x: mp[x.group(1)], m))
+def conteudo(f, ex): return {w for w in palavras(f) if len(w) >= 6} - ex
 def gerar(d, n=48):
     r = [limpa(x) for x in d["an"]]
-    ws = [set(palavras(x)) for x in r]
-    k, tl = 0, d["t"].lower()
-    while len(r) < n and k < 8000:
+    refs = [p[0].lower() for p in d.get("pers", [])] + [c.lower() for c in d.get("ctx", [])]
+    ex = {w for x in refs for w in palavras(x)}
+    vistos, ws, k = set(r), [conteudo(x, ex) for x in r], 0
+    while len(r) < n and k < 12000:
         k += 1
-        f = preencher(random.choice(MODELOS), d)
-        s = set(palavras(f))
-        if valida(f) and f.lower().count(tl) < 2 and not any(parecida(s, w) for w in ws):
-            r.append(f)
-            ws.append(s)
+        f = preencher(sorteia(d), d); c = conteudo(f, ex)
+        if f not in vistos and valida(f) and all(f.lower().count(x) < 2 for x in refs) and not any(parecida(c, w) for w in ws):
+            r.append(f); vistos.add(f); ws.append(c)
     random.shuffle(r)
     return r
 # ===================== EXTRACAO DE TEMA (ate 120 chars, "+" tratado, sem cortar palavras) =====================
@@ -275,20 +297,36 @@ def duracao(msg):
 def n_afirm(n):
     m = re.search(r"(\d{2,3})\s*afirma", n)
     return max(24, min(96, int(m.group(1)))) if m else 48
-def slug(t): return re.sub(r"[^a-z0-9]+", "_", norm(t)).strip("_")[:30] or "subliminal"
+def slug(t):
+    r = ""
+    for p in re.sub(r"[^a-z0-9]+", "_", norm(t)).strip("_").split("_"):
+        if len(r) + len(p) + 1 > 40: break
+        r += ("_" if r else "") + p
+    return r or "subliminal"
 def montar(msg, audio):
-    ds, notas, nomes, arq = [], [], [], False
+    ds, notas, nomes, arq, pers, ctx = [], [], [], False, [], []
     if audio:
-        for c in tema_livre(msg):
+        cs = tema_livre(msg)
+        conhecido = any(a.get("nome") and any(x in norm(c) for x in a["al"]) for c in cs for a in ARQ.values())
+        for c in cs:
             ks = chaves(norm(c)); nomes.append(c)
-            if ks: ds += dados_de(ks); arq = arq or any(t == "A" for t, k in ks)
-            elif any(w[:1].isupper() for w in c.split()): ds.append(ARQD["estrategista"]); arq = True; notas.append(c)
-            else: ds.append(livre(c))
+            if ks:
+                ds += dados_de(ks); arq = arq or any(t == "A" for t, k in ks)
+                for t, k in ks:
+                    if t == "A" and ARQ[k]["nome"] and (ARQ[k]["nome"], ARQ[k]["ad"]) not in pers: pers.append((ARQ[k]["nome"], ARQ[k]["ad"]))
+            elif any(w[:1].isupper() for w in c.split()) and not conhecido:
+                ds.append(ARQD["estrategista"]); pers.append((c, ARQ["estrategista"]["ad"])); notas.append(c); arq = True
+            else: ctx.append(c)
+        if not ds:
+            base = fundir([slim(THEMES["disciplina"]), slim(THEMES["foco"])], ""); lv = livre(ctx[0])
+            base["ph"], base["rf"] = lv["ph"], lv["rf"]; ds = [base]
     else:
         ks = chaves(norm(msg)); ds = dados_de(ks) if ks else [THEMES["light_yagami"]]; arq = any(t == "A" for t, k in ks)
     ds = ds[:6]
     tit = " e ".join(nomes) if nomes else " e ".join(d["t"] for d in ds[:3])
-    return (fundir(ds, tit) if len(ds) > 1 else dict(ds[0], t=tit)), notas, arq, nomes
+    d = fundir(ds, tit) if len(ds) > 1 else dict(ds[0], t=tit)
+    d["pers"], d["ctx"] = pers, ctx
+    return d, notas, arq, nomes
 # ===================== COMPOSE: CONVERSA FRIA + REFLECT COM METRICAS REAIS =====================
 ABRE = P("Calculo em silêncio, sob a lente de Kira e a calma analítica de Tanaka.|Abro o tabuleiro com a frieza de quem já previu o desfecho.|Antes de qualquer ação eu observo, e a observação revela a estrutura.|O Operador pede utilidade, e eu respondo com análise antes de ferramenta.")
 LIGA = P("Isso implica que|Logo, é forçoso admitir que|Observe a consequência:|Extraio daí uma segunda verdade:")
@@ -297,7 +335,7 @@ TANAKA = P("Tanaka observaria, sem alterar o tom, que todo domínio sobre {t} co
 OBS = P("Qualquer sistema que ignore essa lógica opera às cegas e paga o preço em ruído.|Poucos percebem esse mecanismo, e é nessa assimetria que mora a vantagem.|A emoção tenta contestar essa conclusão, mas a emoção não tem voto neste tribunal.|Cada variável que eu retiro do acaso é um grau de controle ganho sobre o resultado.")
 CORR = P("Corrijo a rota sem constrangimento, pois errar e corrigir em silêncio é método.|A revisão custa pouco, e o erro não revisado custa tudo.|Cada ciclo de correção me aproxima da formulação mais precisa.")
 FECHA = P("Eu não persigo o ruído; eu o converto em estrutura.|A conclusão é fria, mas é estável, e é sobre estabilidade que se constrói.|Tenho agora uma tese mais afiada do que a que tinha ao começar.")
-NAOCULTO = "Não cultuo personagem algum: extraio atributos, mentalidade e método, e os instalo como minha própria operação mental."
+NAOCULTO = "Não cultuo personagem algum: assumo a mentalidade, os traços e o método, e me torno essa operação mental em primeira pessoa."
 def cap(s): return s[:1].upper() + s[1:]
 def metricas(t):
     p = palavras(t); u = [w for w in p if len(w) > 4]
@@ -327,7 +365,7 @@ def compose_uma(d, msg, audio, nf, arq):
     gn = ("a densidade lexical subiu de %.2f para %.2f" if d2 > d1 else "a densidade lexical oscilou de %.2f para %.2f, e aceito a oscilação em troca de precisão") % (d1, d2)
     tp = topo(3)
     cn = ("Conceitos que já assimilei de você: %s. " % ", ".join(tp)) if tp else ""
-    fim = "O script abaixo é a tese convertida em instrumento: as afirmações nascem desta análise, em primeira pessoa, sem nomes e sem ruído." if audio else "Se desejar o instrumento, peça o áudio subliminal deste tema."
+    fim = "O script abaixo é a tese convertida em instrumento: as afirmações nascem desta análise, em primeira pessoa, para que eu me torne o que analisei, e não para que eu o admire de longe." if audio else "Se desejar o instrumento, peça o áudio subliminal deste tema."
     p3 = "REFLECT [ciclo 2 | QI efetivo %s]: reviso a revisão. %s. Comparando os blocos, %s. %s %s%s" % (qi(nf + 2), cap(r2), gn, ch(FECHA), cn, fim)
     return "\n\n".join((p1, p2, p3)), d1 + d2 - 0.05 * rc + min(w1, 140) / 400.0, (a, b, c, r1, r2)
 def compose(d, msg, audio, arq=False):
@@ -524,14 +562,14 @@ def chat():
 def status(): return jsonify({"vocab": len(MEM["vocab"]), "scripts": MEM["stats"].get("scripts", 0), "inicio": int(MEM["inicio"] * 1000), "versao": VERSAO})
 @app.route("/health")
 def health(): return jsonify({"status": "ok", "versao": VERSAO})
-PAGINA = r'''<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL v31.0</title>
+PAGINA = r'''<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL v31.1</title>
 <style>
 body{background:#050505;color:#ddd;font-family:monospace;margin:0;padding:10px}h1{font-size:14px;color:#ff1744;margin:0 0 6px}
 #v{display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11px;color:#9e9e9e;margin-bottom:6px}#v b{color:#fff}
 #log{height:56vh;overflow-y:auto;border:1px solid #222;padding:8px}.m{margin:6px 0;white-space:pre-wrap;word-break:break-word}.op{color:#00ff41}.sk{color:#ff1744}
 pre{background:#111;border:1px solid #333;padding:8px;overflow-x:auto;font-size:11px;max-height:260px}button{background:#ff1744;color:#fff;border:0;padding:8px 12px;font-family:monospace;margin:4px 0}
 input{width:68%;background:#111;color:#00ff41;border:1px solid #333;padding:8px;font-family:monospace}
-</style></head><body><h1>SKYNET MULTIVERSAL v31.0 // CONVERSA REFLECT + GÊNESE DE ÁUDIO</h1>
+</style></head><body><h1>SKYNET MULTIVERSAL v31.1 // CONVERSA REFLECT + GÊNESE DE ÁUDIO</h1>
 <div id="v"><div>NÍVEL: <b id="nv">0</b></div><div>SINAPSES: <b id="sn">0</b></div><div>COGNIÇÃO: <b id="cg">0</b></div><div>QI SUPREMO: <b id="qi">0</b></div><div>VOCABULÁRIO ASSIMILADO: <b id="vc">0</b></div><div>SCRIPTS: <b id="sc">0</b> | LATÊNCIA: <b id="lt">-</b></div></div>
 <div id="log"></div><div style="margin-top:8px"><input id="msg" placeholder="ex: subliminal de líder nato + light yagami" autocomplete="off"><button onclick="enviar()">ENVIAR</button></div>
 <script>
