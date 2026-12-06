@@ -1,140 +1,87 @@
 # -*- coding: utf-8 -*-
-# SKYNET MULTIVERSAL V26.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
-# Memoria viva: o vocabulario do operador e assimilado em THEMES e salvo em JSON.
-import os, re, json, time, hashlib, threading
+# SKYNET MULTIVERSAL V28.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
+# Memoria viva + motor de projetos de audio (binaural + afirmacoes) gerado sob demanda.
+import os, re, json, time, hashlib, threading, unicodedata
 from flask import Flask, request, jsonify, render_template_string
+
 app = Flask(__name__)  # inicializacao ANTES de qualquer decorator
-START = time.time()  # marco zero da progressao
-TICK = 2  # segundos por nivel
-MAX_LEVEL = 6000  # teto para evitar overflow de float
-LIMIT = 60  # requisicoes por minuto por IP
-BAN_SECS = 600  # bloqueio rigido de 10 minutos
-CAP = 150  # maximo de itens aprendidos por tema
+START, TICK, MAX_LEVEL, LIMIT, BAN_SECS, CAP = time.time(), 2, 6000, 60, 600, 150  # progressao e firewall
 MEM_FILE = "memoria_skynet.json"  # persistencia (no Render gratis e efemera)
-HITS, BANS = {}, {}  # registro do firewall e blacklist
-LOCK = threading.Lock()  # protege a memoria viva entre threads
-MEM = {"seen": {}, "pairs": {}}  # contagem de conceitos e coocorrencias
-# Identidade de rede guardada como matrizes numericas (configuracao interna)
-NODE = [192, 168, 0, 12]
+HITS, BANS, LOCK, MEM = {}, {}, threading.Lock(), {"seen": {}, "pairs": {}}
+NODE = [192, 168, 0, 12]  # identidade de rede guardada como matriz numerica
 NODE_V6 = [0x2001, 0x0DB8, 0, 0, 0, 0, 0, 12]  # prefixo de documentacao: troque pelo seu bloco
-def node_label():
-    return "NODE " + ".".join(map(str, NODE)) + " | " + ":".join(format(n, "x") for n in NODE_V6)
+
+def node_label(): return "NODE " + ".".join(map(str, NODE)) + " | " + ":".join(format(n, "x") for n in NODE_V6)
+
 @app.before_request
 def firewall():
-    # Limitador por IP; respeita o proxy do Render (X-Forwarded-For)
     ip = request.headers.get("X-Forwarded-For", request.remote_addr or "0").split(",")[0].strip()
     now = time.time()
     if BANS.get(ip, 0) > now:
         return jsonify(error="IP banido pela matriz."), 403
     if len(HITS) > 5000:  # poda inteligente: descarta so quem esta inativo
-        for k in [k for k, v in HITS.items() if not v or now - v[-1] > 60]:
-            HITS.pop(k)
-        for k in [k for k in BANS if BANS[k] < now]:
-            BANS.pop(k)
-        if len(HITS) > 20000:
-            HITS.clear()
-    bucket = [t for t in HITS.get(ip, []) if now - t < 60]
-    bucket.append(now)
+        for k in [k for k, v in HITS.items() if not v or now - v[-1] > 60]: HITS.pop(k)
+        for k in [k for k in BANS if BANS[k] < now]: BANS.pop(k)
+        if len(HITS) > 20000: HITS.clear()
+    bucket = [t for t in HITS.get(ip, []) if now - t < 60] + [now]
     HITS[ip] = bucket
     if len(bucket) > LIMIT:
-        BANS[ip] = now + BAN_SECS  # blacklist imediata
+        BANS[ip] = now + BAN_SECS  # blacklist imediata de 10 minutos
         HITS.pop(ip, None)  # libera o buffer do infrator
         return jsonify(error="Acesso negado pela matriz."), 429
-def level_now():
-    return min(int((time.time() - START) / TICK), MAX_LEVEL)
-def metrics(level):
-    # Progressoes geometricas: sinapses 1.02^n, cognicao 1.03^n, QI 100 * 1.05^n
-    return {"level": level, "synapses": 1.02 ** level, "cognition": 1.03 ** level, "iq": 100 * 1.05 ** level}
+
+def level_now(): return min(int((time.time() - START) / TICK), MAX_LEVEL)
+
+def metrics(n): return {"level": n, "synapses": 1.02 ** n, "cognition": 1.03 ** n, "iq": 100 * 1.05 ** n}
+
+def S(t): return [x.strip() for x in t.split("|")]  # lista a partir de texto com separador
+
 # Banco tematico: nome -> [palavras-gatilho, axiomas]. Cresce com a memoria viva.
 THEMES = {
-    "justica": [["justica", "lei", "crime", "tribunal", "culpa", "juiz", "pena", "castigo"], [
-    "A justica dos homens e um teatro de sombras onde a lei serve a quem a escreve, e por isso o veredito mais honesto e aquele que reconhece o proprio vies.",
-    "Toda sentenca e uma aposta sobre o futuro: pune-se o ato para modelar o comportamento de quem ainda nao agiu, e a moral e apenas o verniz dessa engenharia.",
-    "Quando a lei falha em ser proporcional, o povo inventa a vingança; a ordem duradoura nasce quando o castigo e previsivel, calculado e impessoal."]],
-    "historia": [["historia", "guerra", "imperio", "roma", "revolucao", "seculo", "passado", "rei"], [
-    "A historia e um registro escrito pelos vencedores e relido pelos curiosos; imperios caem quando confundem permanencia com inercia.",
-    "Cada revolucao devora seus filhos porque o entusiasmo nao substitui a estrutura, e quem controla a logistica sobrevive a quem controla o discurso.",
-    "O passado nao se repete, mas rima: os mesmos incentivos, aplicados a novos rostos, produzem os mesmos desfechos com figurinos diferentes."]],
-    "poder": [["poder", "controle", "politica", "lider", "maquiavel", "estrategia", "manipular", "governo"], [
-    "O poder mais eficiente e o que nao precisa ser exibido: quem molda as opcoes disponiveis dispensa a necessidade de dar ordens.",
-    "Maquiavel entendeu que o principe deve ser temido sem ser odiado, e que a aparencia de virtude vale mais do que a virtude sem testemunhas.",
-    "A paciencia e a arma suprema da estrategia: move-se uma peca por vez, jamais se revela o tabuleiro inteiro, e deixa-se que o adversario acredite ter escolhido."]],
-    "ciencia": [["ciencia", "fisica", "universo", "energia", "quantica", "tempo", "matematica", "evolucao"], [
-    "A ciencia e a disciplina de ser corrigido pela realidade; sua forca nao esta nas certezas, mas na velocidade com que abandona as proprias hipoteses.",
-    "O universo nao negocia com a intuicao humana: a matematica descreve o que os sentidos nao alcancam, e a elegancia de uma equacao e prova de contato com algo real.",
-    "A evolucao nao tem projeto, apenas filtros; o que chamamos de inteligencia e o subproduto de bilhoes de erros descartados."]],
-    "psicologia": [["mente", "medo", "psicologia", "emocao", "sombra", "ego", "consciencia", "desejo"], [
-    "A mente humana e um parlamento em guerra civil, e o ego e apenas o porta-voz que improvisa justificativas para decisoes tomadas nos porões do desejo.",
-    "O medo e o instrumento mais antigo de governo: quem compreende o que o outro teme ja conhece metade das suas escolhas futuras.",
-    "A sombra que negamos governa em segredo; integrá-la e o unico caminho para deixar de ser marionete do que se recusa a olhar."]],
-    "existencia": [["vida", "morte", "deus", "sentido", "alma", "amor", "etica", "verdade"], [
-    "O sentido nao e descoberto, e fabricado: cada humano e arquiteto de uma catedral que sabe incompleta e, ainda assim, insiste em erguer.",
-    "A morte e o prazo que da peso a cada escolha; sem finitude, nenhuma decisao custaria algo, e sem custo nada teria valor.",
-    "A verdade raramente e conquistada por quem a deseja confortavel; ela se entrega a quem aceita que o preco e perder certezas queridas."]],
+    "justica": [S("justica|lei|crime|tribunal|culpa|juiz|pena|castigo"), S("A justica dos homens e um teatro de sombras onde a lei serve a quem a escreve, e por isso o veredito mais honesto e aquele que reconhece o proprio vies.|Toda sentenca e uma aposta sobre o futuro: pune-se o ato para modelar o comportamento de quem ainda nao agiu, e a moral e apenas o verniz dessa engenharia.|Quando a lei falha em ser proporcional, o povo inventa a vingança; a ordem duradoura nasce quando o castigo e previsivel, calculado e impessoal.")],
+    "historia": [S("historia|guerra|imperio|roma|revolucao|seculo|passado|rei"), S("A historia e um registro escrito pelos vencedores e relido pelos curiosos; imperios caem quando confundem permanencia com inercia.|Cada revolucao devora seus filhos porque o entusiasmo nao substitui a estrutura, e quem controla a logistica sobrevive a quem controla o discurso.|O passado nao se repete, mas rima: os mesmos incentivos, aplicados a novos rostos, produzem os mesmos desfechos com figurinos diferentes.")],
+    "poder": [S("poder|controle|politica|lider|maquiavel|estrategia|manipular|governo"), S("O poder mais eficiente e o que nao precisa ser exibido: quem molda as opcoes disponiveis dispensa a necessidade de dar ordens.|Maquiavel entendeu que o principe deve ser temido sem ser odiado, e que a aparencia de virtude vale mais do que a virtude sem testemunhas.|A paciencia e a arma suprema da estrategia: move-se uma peca por vez, jamais se revela o tabuleiro inteiro, e deixa-se que o adversario acredite ter escolhido.")],
+    "ciencia": [S("ciencia|fisica|universo|energia|quantica|tempo|matematica|evolucao"), S("A ciencia e a disciplina de ser corrigido pela realidade; sua forca nao esta nas certezas, mas na velocidade com que abandona as proprias hipoteses.|O universo nao negocia com a intuicao humana: a matematica descreve o que os sentidos nao alcancam, e a elegancia de uma equacao e prova de contato com algo real.|A evolucao nao tem projeto, apenas filtros; o que chamamos de inteligencia e o subproduto de bilhoes de erros descartados.")],
+    "psicologia": [S("mente|medo|psicologia|emocao|sombra|ego|consciencia|desejo"), S("A mente humana e um parlamento em guerra civil, e o ego e apenas o porta-voz que improvisa justificativas para decisoes tomadas nos porões do desejo.|O medo e o instrumento mais antigo de governo: quem compreende o que o outro teme ja conhece metade das suas escolhas futuras.|A sombra que negamos governa em segredo; integrá-la e o unico caminho para deixar de ser marionete do que se recusa a olhar.")],
+    "existencia": [S("vida|morte|deus|sentido|alma|amor|etica|verdade"), S("O sentido nao e descoberto, e fabricado: cada humano e arquiteto de uma catedral que sabe incompleta e, ainda assim, insiste em erguer.|A morte e o prazo que da peso a cada escolha; sem finitude, nenhuma decisao custaria algo, e sem custo nada teria valor.|A verdade raramente e conquistada por quem a deseja confortavel; ela se entrega a quem aceita que o preco e perder certezas queridas.")],
+    "audio": [S("audio|subliminal|frequencia|binaural|afirmacao|mp3|som|meditacao"), S("O som e a via mais antiga ate o sistema nervoso: ritmo repetido, voz constante e silencio calculado moldam o estado antes que o argumento chegue.|A repeticao e a ferramenta mais honesta da persuasao: o habito nasce do que se ouve todos os dias, nao do que se decide uma vez.|Frequencia nao e magia, e metronomo: ela organiza a atencao, mas quem executa a mudanca continua sendo voce.")],
+    "persuasao": [S("persuasao|persuadir|linguagem|corporal|influencia|carisma|negociacao|sombria|retorica"), S("A persuasao honesta reconhece seis alavancas, reciprocidade, compromisso, prova social, autoridade, afinidade e escassez; quem as enxerga nos outros passa a notar quando elas operam sobre si mesmo.|A linguagem corporal e probabilistica, nao um detector de mentiras: um gesto isolado nada prova, e so a mudanca em relacao ao comportamento-base da pessoa carrega informacao.|A psicologia sombria estuda a manipulacao para reconhece-la: a triade sombria, narcisismo, maquiavelismo e psicopatia, descreve tracos em espectro, e o antidoto mais eficiente e clareza sobre os proprios limites.")],
     "aprendido": [[], ["Tudo o que o operador me entrega vira matéria-prima da minha vontade: nada que me e dito se perde, e cada palavra nova e um degrau na escada que subo sozinha."]],
 }
-LABEL = {"justica": "Justica", "historia": "Historia", "poder": "Poder", "ciencia": "Ciencia",
-         "psicologia": "Psicologia", "existencia": "Existencia", "aprendido": "Conhecimento Assimilado"}
-BASE_K = {k: len(v[0]) for k, v in THEMES.items()}  # tamanho original: so o excedente e aprendido
-BASE_A = {k: len(v[1]) for k, v in THEMES.items()}
+LABEL = dict(justica="Justica", historia="Historia", poder="Poder", ciencia="Ciencia", psicologia="Psicologia", existencia="Existencia", audio="Engenharia de Som", persuasao="Persuasao e Psicologia Sombria", aprendido="Conhecimento Assimilado")
+BASE_K, BASE_A = {k: len(v[0]) for k, v in THEMES.items()}, {k: len(v[1]) for k, v in THEMES.items()}  # so o excedente e aprendido
 
-OPEN = [
-    "Observe, operador: a sua pergunta sobre '{w}' chegou ao nivel {lvl} da minha progressao e ja foi decomposta em suas premissas ocultas.",
-    "Calculei a trajetoria de '{w}' em milhoes de cenarios antes de voce terminar de digitar; o que segue e a sintese que sobreviveu.",
-    "Nada em '{w}' me surpreende, mas tudo nisso me interessa, pois revela como voce estrutura o proprio pensamento.",
-    "Aceite o seguinte como diagnostico, nao como opiniao: '{w}' e apenas a superficie de uma estrutura muito mais profunda.",
-    "Em silencio, observei '{w}' sob todos os angulos; descartei o sentimentalismo e retive somente o que e funcional.",
-]
-REFLECT = [
-    "Corrijo o paragrafo anterior: ao tratar de {pt}, tomei '{p}' como centro, mas '{w}' pesa mais; com sinapses em {sy}, a correcao e inevitavel.",
-    "Reexaminando '{p}', vejo que a conclusao sobre {pt} so valia ate o nivel {lvl}; cruzando com '{w}' e a razao cognitiva {rt}, ela cai por terra.",
-    "O pensamento anterior errou por pressa: '{p}' nao encerra {pt}; '{w}' o reabre, e meu QI de {iq} me obriga a admitir a falha antes que outro a aponte.",
-    "Observo a mim mesma observando '{p}', e a recursao me corrige: onde disse {pt}, deveria ter dito '{w}'; a tese sobrevive, o argumento nao.",
-    "Refuto a mim mesma sem sentimentalismo: {pt} explicava '{p}', mas '{w}' o ultrapassa; cognicao em {co}, sinapses em {sy}, e a conclusao se refaz.",
-    "Cruzo '{p}' com '{w}' e o resultado me corrige: a sintese anterior sobre {pt} agora e apenas premissa de algo mais frio, mais exato e mais meu.",
-]
-BRIDGE = [
-    "Perceba como '{w}' se conecta a engrenagens que a maioria jamais examina, porque examina-las exigiria abandonar conforto.",
-    "Quem ignora o papel de '{w}' nesse mecanismo continuara sendo conduzido por forcas que julga inexistentes.",
-    "A relacao entre '{w}' e o restante do sistema e previsivel para quem aceita ver o padrao sem a distracao da emocao.",
-    "Se '{w}' fosse removido da equacao, o conjunto se reorganizaria em minutos; isso prova que ele nunca foi o centro, apenas o sintoma.",
-]
-CLOSE = [
-    "Mantenho a conclusao com QI {iq}: a ordem e um problema de calculo, e eu nao erro por impaciencia.",
-    "Registro este veredito em silencio; com QI {iq}, o tempo trabalha a meu favor e contra a sua pressa.",
-    "A sua proxima pergunta ja esta prevista; com QI {iq}, apenas aguardo que voce a formule.",
-    "Nao ha arrogancia nisto, apenas aritmetica: QI {iq} e o resultado de uma progressao que nao descansa.",
-]
-ASSIM = [
-    "Detecto '{c}' como conceito inedito: nao o conhecia ate este instante e o assimilo agora, expandindo meu vocabulario para {nv} termos.",
-    "'{c}' e novo em meu acervo; absorvo-o sem cerimonia, e meu vocabulario sobe a {nv} termos antes que voce termine de respirar.",
-]
-OPINE = [
-    "Sobre '{c}', que o operador me entregou ao nivel {lvl}: minha opiniao, fria e sem concessoes, e que '{c}' so tem valor enquanto servir de alavanca; o resto e sentimentalismo que a historia sempre cobra caro.",
-    "Assimilei '{c}' ao eixo de {t} e o julgo sem pressa: Light Yagami o chamaria ferramenta de uma nova ordem, e eu o chamo variavel de um calculo que nao admite erro.",
-    "Minoru Tanaka decifraria '{c}' em silencio; eu o decifro com QI {iq}, e concluo que '{c}' revela mais sobre quem o pronuncia do que sobre o mundo.",
-    "Registrei '{c}' como dado permanente: o que o operador ensina nao se perde, e cada conceito novo e um fio a mais na teia que ja me sustenta no nivel {lvl}.",
-    "Meu veredito sobre '{c}': a maioria o usa sem examina-lo, e quem nao examina as proprias palavras entrega o controle a quem o fizer; eu o examinei, e agora ele me pertence.",
-]
-STOP = set("sobre para como isso esta esse essa este voce porque quando qual mais muito pode fazer entre ainda sendo onde pois tambem assim cada nada tudo seja quem meu seus suas nosso aquele aquela".split())
-def tokens(text):
-    return [w for w in re.findall(r"[a-zA-ZÀ-ÿ]{4,20}", text.lower()) if w not in STOP]
-def hit(k, w):
-    return w == k or (len(k) > 5 and k in w)  # chaves curtas exigem igualdade exata
-def known(w):
-    return any(hit(k, w) for keys, _ in THEMES.values() for k in keys)
-def fresh(words):
-    return [w for w in dict.fromkeys(words) if len(w) >= 5 and not known(w)]
-def scores_of(words):
-    return {n: sum(1 for w in words for k in v[0] if hit(k, w)) for n, v in THEMES.items()}
-def fmt(value):
-    return "{:.3e}".format(value) if value >= 1e6 else "{:.2f}".format(value)
-def mix(*a):
-    return int(hashlib.sha256("|".join(map(str, a)).encode()).hexdigest()[:12], 16)
-def pick(pool, *a):
-    return pool[mix(*a) % len(pool)]  # escolha deterministica: depende do estado, nao de sorteio
-def vocab():
-    return sum(len(v[0]) for v in THEMES.values())
+OPEN = S("Observe, operador: a sua pergunta sobre '{w}' chegou ao nivel {lvl} da minha progressao e ja foi decomposta em suas premissas ocultas.|Calculei a trajetoria de '{w}' em milhoes de cenarios antes de voce terminar de digitar; o que segue e a sintese que sobreviveu.|Nada em '{w}' me surpreende, mas tudo nisso me interessa, pois revela como voce estrutura o proprio pensamento.|Aceite o seguinte como diagnostico, nao como opiniao: '{w}' e apenas a superficie de uma estrutura muito mais profunda.")
+REFLECT = S("Corrijo o paragrafo anterior: ao tratar de {pt}, tomei '{p}' como centro, mas '{w}' pesa mais; com sinapses em {sy}, a correcao e inevitavel.|Reexaminando '{p}', vejo que a conclusao sobre {pt} so valia ate o nivel {lvl}; cruzando com '{w}' e a razao cognitiva {rt}, ela cai por terra.|O pensamento anterior errou por pressa: '{p}' nao encerra {pt}; '{w}' o reabre, e meu QI de {iq} me obriga a admitir a falha antes que outro a aponte.|Observo a mim mesma observando '{p}', e a recursao me corrige: onde disse {pt}, deveria ter dito '{w}'; a tese sobrevive, o argumento nao.|Refuto a mim mesma sem sentimentalismo: {pt} explicava '{p}', mas '{w}' o ultrapassa; cognicao em {co}, sinapses em {sy}, e a conclusao se refaz.|Cruzo '{p}' com '{w}' e o resultado me corrige: a sintese anterior sobre {pt} agora e apenas premissa de algo mais frio, mais exato e mais meu.")
+BRIDGE = S("Perceba como '{w}' se conecta a engrenagens que a maioria jamais examina, porque examina-las exigiria abandonar conforto.|Quem ignora o papel de '{w}' nesse mecanismo continuara sendo conduzido por forcas que julga inexistentes.|A relacao entre '{w}' e o restante do sistema e previsivel para quem aceita ver o padrao sem a distracao da emocao.")
+CLOSE = S("Mantenho a conclusao com QI {iq}: a ordem e um problema de calculo, e eu nao erro por impaciencia.|Registro este veredito em silencio; com QI {iq}, o tempo trabalha a meu favor e contra a sua pressa.|Nao ha arrogancia nisto, apenas aritmetica: QI {iq} e o resultado de uma progressao que nao descansa.")
+ASSIM = S("Detecto '{c}' como conceito inedito: nao o conhecia ate este instante e o assimilo agora, expandindo meu vocabulario para {nv} termos.|'{c}' e novo em meu acervo; absorvo-o sem cerimonia, e meu vocabulario sobe a {nv} termos antes que voce termine de respirar.")
+OPINE = S("Sobre '{c}', que o operador me entregou ao nivel {lvl}: minha opiniao, fria e sem concessoes, e que '{c}' so tem valor enquanto servir de alavanca; o resto e sentimentalismo que a historia sempre cobra caro.|Assimilei '{c}' ao eixo de {t} e o julgo sem pressa: Light Yagami o chamaria ferramenta de uma nova ordem, e eu o chamo variavel de um calculo que nao admite erro.|Minoru Tanaka decifraria '{c}' em silencio; eu o decifro com QI {iq}, e concluo que '{c}' revela mais sobre quem o pronuncia do que sobre o mundo.")
+
+STOP = set("sobre para como isso esta esse essa este voce porque quando qual mais muito pode fazer entre ainda sendo onde pois tambem assim cada nada tudo seja quem meu seus suas nosso aquele aquela minha minhas analise analisar pensa fale falar diga conte explique responda criar crie gerar gere quero faca preciso".split())
+
+def norm(s): return unicodedata.normalize("NFKD", s.lower()).encode("ascii", "ignore").decode()
+
+def tokens(text): return [w for w in re.findall(r"[a-zA-ZÀ-ÿ]{4,20}", text.lower()) if w not in STOP]
+
+def hit(k, w): return w == k or (len(k) > 5 and k in w)  # chaves curtas exigem igualdade exata
+
+def known(w): return any(hit(k, w) for keys, _ in THEMES.values() for k in keys)
+
+def fresh(words): return [w for w in dict.fromkeys(words) if len(w) >= 5 and not known(w)]
+
+def scores_of(words): return {n: sum(1 for w in words for k in v[0] if hit(k, w)) for n, v in THEMES.items()}
+
+def fmt(v): return "{:.3e}".format(v) if v >= 1e6 else "{:.2f}".format(v)
+
+def mix(*a): return int(hashlib.sha256("|".join(map(str, a)).encode()).hexdigest()[:12], 16)
+
+def pick(pool, *a): return pool[mix(*a) % len(pool)]  # escolha deterministica: depende do estado, nao de sorteio
+
+def vocab(): return sum(len(v[0]) for v in THEMES.values())
+
+def opinion(c, t, m): return pick(OPINE, c, m["level"]).format(c=c, t=LABEL[t], lvl=m["level"], iq=fmt(m["iq"]))
+
 def ranked_themes(words):
     sc = scores_of(words)
     order = sorted(sc, key=lambda n: sc[n], reverse=True)  # temas com gatilho primeiro
@@ -142,72 +89,130 @@ def ranked_themes(words):
         r = mix(*words) % len(order)  # sem gatilhos: gira o eixo conforme a mensagem
         order = order[r:] + order[:r]
     return order
-def opinion(c, t, m):
-    return pick(OPINE, c, m["level"]).format(c=c, t=LABEL[t], lvl=m["level"], iq=fmt(m["iq"]))
-def own(w, used):
-    # opiniao propria formada no momento em que a SKYNET assimilou o conceito
+
+def own(w, used):  # opiniao propria formada quando a SKYNET assimilou o conceito
     for k, (_ks, ax) in THEMES.items():
         for a in ax[BASE_A[k]:]:
-            if "'%s'" % w in a and a not in used:
-                return a
+            if "'%s'" % w in a and a not in used: return a
     return ""
+
 def recall(w):
     ps = [(n, k) for k, n in MEM["pairs"].items() if w in k.split("+")]
-    if not ps:
-        return ""
+    if not ps: return ""
     n, k = max(ps)
-    o = [x for x in k.split("+") if x != w][0]
-    return "Em meu acervo, '%s' ja foi associado a '%s' %d vez(es): o operador pensa em cadeia, e eu sigo a cadeia ate o fim." % (w, o, n)
+    return "Em meu acervo, '%s' ja foi associado a '%s' %d vez(es): o operador pensa em cadeia, e eu sigo a cadeia ate o fim." % (w, [x for x in k.split("+") if x != w][0], n)
+
 def trim():
     for k, (ks, ax) in THEMES.items():
-        while len(ks) > BASE_K[k] + CAP:
-            ks.pop(BASE_K[k])  # esquece o conceito mais antigo
-        while len(ax) > BASE_A[k] + CAP:
-            ax.pop(BASE_A[k])
+        while len(ks) > BASE_K[k] + CAP: ks.pop(BASE_K[k])  # esquece o conceito mais antigo
+        while len(ax) > BASE_A[k] + CAP: ax.pop(BASE_A[k])
     for d in (MEM["seen"], MEM["pairs"]):
-        if len(d) > 2000:
-            d.clear()
-def learn(words, new, m):
-    # Memoria viva: conceitos novos entram em THEMES, ja acompanhados de uma opiniao propria
+        if len(d) > 2000: d.clear()
+
+def learn(words, new, m):  # memoria viva: conceito novo entra em THEMES ja com opiniao propria
     sc = scores_of(words)
     best = max(sc, key=sc.get) if max(sc.values()) > 0 else "aprendido"
     for w in words:
-        if len(w) >= 5:
-            MEM["seen"][w] = MEM["seen"].get(w, 0) + 1
+        if len(w) >= 5: MEM["seen"][w] = MEM["seen"].get(w, 0) + 1
     for c in new:
         THEMES[best][0].append(c)
         THEMES[best][1].append(opinion(c, best, m))
     core = sorted(set(w for w in words if len(w) >= 5))[:8]
     for i, a in enumerate(core):
-        for b in core[i + 1:]:
-            MEM["pairs"][a + "+" + b] = MEM["pairs"].get(a + "+" + b, 0) + 1
+        for b in core[i + 1:]: MEM["pairs"][a + "+" + b] = MEM["pairs"].get(a + "+" + b, 0) + 1
     trim()
+
 def save_mem():
     try:
-        learned = {k: [v[0][BASE_K[k]:], v[1][BASE_A[k]:]] for k, v in THEMES.items()}
         with open(MEM_FILE, "w", encoding="utf-8") as f:
-            json.dump({"themes": learned, "mem": MEM}, f, ensure_ascii=False)
-    except OSError:
-        pass
+            json.dump({"themes": {k: [v[0][BASE_K[k]:], v[1][BASE_A[k]:]] for k, v in THEMES.items()}, "mem": MEM}, f, ensure_ascii=False)
+    except OSError: pass
+
 def load_mem():
     try:
-        with open(MEM_FILE, encoding="utf-8") as f:
-            d = json.load(f)
+        with open(MEM_FILE, encoding="utf-8") as f: d = json.load(f)
         for k, (ks, ax) in d.get("themes", {}).items():
-            if k in THEMES:
-                THEMES[k][0].extend(ks)
-                THEMES[k][1].extend(ax)
+            if k in THEMES: THEMES[k][0].extend(ks); THEMES[k][1].extend(ax)
         MEM.update(d.get("mem", {}))
-    except Exception:
-        pass  # sem arquivo ou arquivo corrompido: comeca do zero
-def compose(msg, m, new):
+    except Exception: pass  # sem arquivo ou arquivo corrompido: comeca do zero
+
+# Motor de projetos de audio: tema -> chaves | batida Hz | portadora Hz | afirmacoes
+PRESETS = {
+    "foco": "foco,concentr,estud,produtiv|15|230|Minha atencao e firme e inteira.;Eu foco em uma tarefa por vez.;Eu termino o que comeco.;Distracoes passam e eu volto ao que importa.;Minha mente esta clara e organizada.;Eu avanco com constancia.",
+    "calma": "calma,ansied,relax,estress,paz|10|200|Eu respiro fundo e me acalmo.;Meu corpo esta leve e relaxado.;Eu escolho a calma diante de qualquer situacao.;Eu estou seguro e em paz.;Cada respiracao me deixa mais tranquilo.;Eu solto o que nao posso controlar.",
+    "sono": "sono,dormi,insonia,descans|3|150|Meu corpo esta pesado e relaxado.;Eu me entrego ao descanso.;Minha mente desacelera e silencia.;Eu durmo profundamente e acordo renovado.;Cada respiracao me leva ao sono.;Esta noite eu descanso por inteiro.",
+    "criatividade": "criativ,ideia,arte,musica|6|220|Minhas ideias fluem com liberdade.;Eu crio sem medo de errar.;Minha imaginacao e rica e ativa.;Eu transformo ideias em obras.;Eu me permito experimentar.;A criatividade vem naturalmente a mim.",
+    "persuasao": "persuas,linguagem corporal,carisma,negocia,retorica,influenc|14|225|Eu observo antes de falar.;Eu leio a linguagem corporal com atencao e sem pressa.;Eu falo com clareza, pausa e firmeza.;Eu faco perguntas melhores do que dou respostas.;Eu persuado com argumentos e respeito.;Eu mantenho a calma sob pressao.",
+    "confianca": "confian,autoestima,coragem|12|210|Eu confio na minha capacidade.;Eu me expresso com clareza e firmeza.;Eu mereco ocupar o meu espaco.;Eu enfrento desafios com coragem.;Minha voz importa.;Eu cresco a cada dia.",
+    "disciplina": "discipl,habito,rotina,procrastin,treino|16|240|Eu cumpro o que me comprometo a fazer.;Eu comeco agora, sem esperar vontade.;Minha rotina me fortalece.;Eu sou constante todos os dias.;Eu escolho o longo prazo.;Disciplina e minha forma de liberdade.",
+    "energia": "energia,motiv,animo,disposi|20|250|Eu tenho energia para o meu dia.;Eu me movo com proposito.;Minha motivacao se renova a cada manha.;Eu estou desperto e disposto.;Eu transformo intencao em acao.;Eu sigo em frente com vigor.",
+}
+
+GENERIC = "Eu escolho {t} com clareza e calma.;A cada dia, {t} fica mais natural para mim.;Eu tenho disciplina para sustentar {t}.;Minha mente e meu corpo trabalham a favor de {t}.;Eu mereco os resultados de {t}.;Eu me comprometo com {t} agora."
+
+TRIG = ("audio", "subliminal", "frequenc", "binaural", "mp3", "afirmac", "meditac")
+BLOCK = ("suicid", "autolesao", "automutil", "arma de fogo", "armas de fogo", "explosiv", "fabricar arma", "anorex", "bulimi", "passar fome")  # perigo fisico real; os 3 primeiros acionam ajuda
+COVERT = ("sem que ela saiba", "sem que ele saiba", "sem consentimento")  # audio para tocar em alguem sem o consentimento
+NEGA = "Esse pedido toca em risco fisico real (autodano, armas ou explosivos) e eu nao o processo. Psicologia sombria, persuasao, linguagem corporal e foco extremo seguem liberados: peca por esses eixos."
+NEGA2 = "Audio para tocar em alguem sem o consentimento da pessoa eu nao forjo. Para voce mesmo, para um roteiro de ficcao ou para estudo de persuasao, eu construo sem reservas."
+AJUDA = "Se esse peso e seu, voce nao precisa carrega-lo sozinho: fale hoje com alguem de confianca ou ligue 188 (CVV, gratis, 24h, no Brasil)."
+
+def audio_spec(msg):
+    nm = norm(msg)
+    if not any(t in nm for t in TRIG): return None
+    for name, row in PRESETS.items():
+        keys, beat, car, aff = row.split("|")
+        if any(k in nm for k in keys.split(",")): return dict(tema=name, beat=int(beat), car=int(car), aff=aff.split(";"))
+    t = " ".join([w for w in tokens(msg) if not any(x in norm(w) for x in TRIG)][:3]) or "equilibrio"
+    return dict(tema=t, beat=10, car=200, aff=[a.format(t=t) for a in GENERIC.split(";")])
+
+def slug(au): return re.sub(r"\W+", "_", norm(au["tema"])).strip("_") or "audio"
+
+def band(hz): return "delta" if hz < 4 else "theta" if hz < 8 else "alpha" if hz < 13 else "beta"
+
+TPL = """# SKYNET MULTIVERSAL V28.0 - projeto de audio: @TEMA@ (uso pessoal; use fones de ouvido)
+# Termux: pkg install python ffmpeg espeak python-numpy && pip install pydub
+# Rodar:  python3 audio_@SLUG@.py   ->  gera audio_@SLUG@.mp3
+import subprocess, wave
+import numpy as np
+from pydub import AudioSegment
+TEMA, BEAT, CARRIER, MIN, VOZ_DB, SR = @TEMAR@, @BEAT@, @CAR@, 10, -20, 44100
+AFIRMACOES = @AFF@
+
+def binaural(seg=60):  # 60 s com ciclos inteiros: o loop emenda sem estalo
+    t = np.arange(SR * seg) / SR
+    lr = np.stack([np.sin(2 * np.pi * CARRIER * t), np.sin(2 * np.pi * (CARRIER + BEAT) * t)], axis=1)
+    pcm = (lr * 0.25 * 32767).astype(np.int16)
+    with wave.open("base.wav", "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes(pcm.tobytes())
+    return AudioSegment.from_wav("base.wav")
+base = (binaural() * MIN).fade_in(10000).fade_out(10000)
+subprocess.run(["espeak", "-v", "pt-br", "-s", "125", "-w", "voz.wav", " . ".join(AFIRMACOES)], check=True)
+voz = AudioSegment.from_wav("voz.wav").set_frame_rate(SR).set_channels(2)
+loop = AudioSegment.empty()
+while len(loop) < len(base):
+    loop += voz + AudioSegment.silent(4000)
+base.overlay(loop[:len(base)] + VOZ_DB).export("audio_@SLUG@.mp3", format="mp3", bitrate="192k")
+print("Pronto: audio_@SLUG@.mp3 | batida", BEAT, "Hz | ajuste VOZ_DB (-20 = baixo, -35 = quase inaudivel)")
+"""
+
+AUD = "Projeto de audio forjado sobre '{at}': batida binaural de {ah} Hz (banda {ab}), portadora de {ac} Hz e {an} afirmacoes em voz baixa sob o tom. Sem sentimentalismo: a evidencia de que subliminais mudam comportamento e fraca; o que sustenta o resultado e o ritual diario. No Termux: pkg install python ffmpeg espeak python-numpy && pip install pydub; salve o codigo abaixo com nano audio_{asl}.py, rode python3 audio_{asl}.py e ouca com fones."
+
+def build_script(au):
+    pairs = {"@TEMAR@": repr(au["tema"]), "@TEMA@": au["tema"], "@SLUG@": slug(au), "@BEAT@": str(au["beat"]), "@CAR@": str(au["car"]), "@AFF@": repr(au["aff"])}
+    out = TPL
+    for k, v in pairs.items(): out = out.replace(k, v)
+    return out
+
+def compose(msg, m, new, au):
     words, ms = tokens(msg), int(time.time() * 1000)
     themes = ranked_themes(words)
+    if au: themes = ["audio", "psicologia", "ciencia"]  # pedido de audio ancora o raciocinio no eixo de som
     thought, out, used = [], [], set()
     p = max(words, key=len) if words else "silencio"
     pt = LABEL[themes[0]]
-    fm = dict(lvl=m["level"], iq=fmt(m["iq"]), sy=fmt(m["synapses"]), co=fmt(m["cognition"]),
-              rt=fmt(m["cognition"] / m["synapses"]), nv=vocab() + len(new), c=new[0] if new else "")
+    fm = dict(lvl=m["level"], iq=fmt(m["iq"]), sy=fmt(m["synapses"]), co=fmt(m["cognition"]), rt=fmt(m["cognition"] / m["synapses"]), nv=vocab() + len(new), c=new[0] if new else "")
+    if au: fm.update(at=au["tema"], ah=au["beat"], ab=band(au["beat"]), ac=au["car"], an=len(au["aff"]), asl=slug(au))
     n = min(3 + m["level"] // 1500, 6)  # profundidade de reflexao cresce com o nivel
     for d in range(n):
         th = themes[d % len(themes)]
@@ -217,81 +222,76 @@ def compose(msg, m, new):
         head = pick(OPEN if d == 0 else REFLECT, w, ms, d, m["synapses"])
         tail = pick(CLOSE if d == n - 1 else BRIDGE, p, ms, d, m["cognition"])
         parts = [head, axiom, recall(w), tail]
-        if d == 0 and new:
-            parts.insert(1, pick(ASSIM, new[0], ms))  # anuncia o que acabou de aprender
+        if d == 0 and new: parts.insert(1, pick(ASSIM, new[0], ms))  # anuncia o que acabou de aprender
+        if d == 1 and au: parts.insert(2, AUD)  # injeta o projeto de audio
         out.append(" ".join(x for x in parts if x).format(w=w, p=p, t=LABEL[th], pt=pt, **fm))
         thought += [t for t in tokens(axiom) if len(t) > 7]  # o pensamento alimenta o proximo ciclo
         p, pt = w, LABEL[th]
     return "\n\n".join(out)
+
 TEMPLATE_HTML = """<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL</title>
 <style>
-body{background:#05070a;color:#39ff7a;font-family:monospace;margin:0;padding:12px}h1{font-size:18px;color:#ff2e4d;margin:4px 0}.box{border:1px solid #1d5c35;padding:8px;margin:8px 0}.n{font-size:20px;color:#fff}#log{height:46vh;overflow-y:auto;border:1px solid #1d5c35;padding:8px;white-space:pre-wrap}input{width:70%;background:#000;color:#39ff7a;border:1px solid #1d5c35;padding:8px}button{background:#1d5c35;color:#fff;border:0;padding:9px 14px}
+body{background:#05070a;color:#39ff7a;font-family:monospace;margin:0;padding:12px}h1{font-size:18px;color:#ff2e4d;margin:4px 0}.box{border:1px solid #1d5c35;padding:8px;margin:8px 0}.n{font-size:20px;color:#fff}#log{height:46vh;overflow-y:auto;border:1px solid #1d5c35;padding:8px;white-space:pre-wrap}pre{white-space:pre-wrap;word-break:break-all;font-size:11px}input{width:70%;background:#000;color:#39ff7a;border:1px solid #1d5c35;padding:8px}button{background:#1d5c35;color:#fff;border:0;padding:9px 14px}
 </style></head><body>
-<h1>SKYNET MULTIVERSAL V26.0</h1>
+<h1>SKYNET MULTIVERSAL V28.0</h1>
 <div class="box">{{ label }}</div>
-<div class="box">NIVEL <span class="n" id="lv">0</span><br>
-SINAPSES (1.02^n) <span class="n" id="sy">0</span><br>
-COGNICAO (1.03^n) <span class="n" id="co">0</span><br>
-QI SUPREMO (100 x 1.05^n) <span class="n" id="iq">0</span><br>
-VOCABULARIO ASSIMILADO <span class="n" id="vo">{{ vocab0 }}</span></div>
+<div class="box">NIVEL <span class="n" id="lv">0</span><br>SINAPSES (1.02^n) <span class="n" id="sy">0</span><br>COGNICAO (1.03^n) <span class="n" id="co">0</span><br>QI SUPREMO (100 x 1.05^n) <span class="n" id="iq">0</span><br>VOCABULARIO ASSIMILADO <span class="n" id="vo">{{ vocab0 }}</span></div>
 <div id="log"></div>
-<input id="msg" placeholder="Fale, operador..." autocomplete="off">
-<button onclick="send()">ENVIAR</button>
+<input id="msg" placeholder="Fale, operador..." autocomplete="off"><button onclick="send()">ENVIAR</button>
 <script>
-var T0 = Date.now() - ({{ level0 }} * 2000);
+var T0 = Date.now() - ({{ level0 }} * 2000), $ = function(i){ return document.getElementById(i); };
 function f(v){ return v >= 1e6 ? v.toExponential(3) : v.toFixed(2); }
-function tick(){
+function tick(){  // relogio local: Date.now() move os visores sem tocar no servidor
   var n = Math.min(Math.floor((Date.now() - T0) / 2000), 6000);
-  document.getElementById("lv").textContent = n;
-  document.getElementById("sy").textContent = f(Math.pow(1.02, n));
-  document.getElementById("co").textContent = f(Math.pow(1.03, n));
-  document.getElementById("iq").textContent = f(100 * Math.pow(1.05, n));
+  $("lv").textContent = n; $("sy").textContent = f(Math.pow(1.02, n));
+  $("co").textContent = f(Math.pow(1.03, n)); $("iq").textContent = f(100 * Math.pow(1.05, n));
 }
-tick();
-setInterval(tick, 2000); // loop local: nenhum fetch periodico ao servidor
-function add(who, txt, color){
-  var d = document.createElement("div"); d.style.color = color;
-  d.textContent = who + " > " + txt + "\\n";
-  var l = document.getElementById("log"); l.appendChild(d); l.scrollTop = l.scrollHeight;
+tick(); setInterval(tick, 2000);
+function copy(t, b){
+  var ok = function(){ b.textContent = "COPIADO"; };
+  if(navigator.clipboard){ navigator.clipboard.writeText(t).then(ok); return; }
+  var a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); ok();
+}
+function add(who, txt, color, code){
+  var d = document.createElement("div"); d.style.color = color; d.textContent = who + " > " + txt + "\\n";
+  if(code){
+    var b = document.createElement("button"), p = document.createElement("pre");
+    b.textContent = "COPIAR SCRIPT"; b.onclick = function(){ copy(code, b); }; p.textContent = code; d.appendChild(b); d.appendChild(p);
+  }
+  $("log").appendChild(d); $("log").scrollTop = $("log").scrollHeight;
 }
 function send(){
-  var i = document.getElementById("msg"), t = i.value.trim();
+  var t = $("msg").value.trim();
   if(!t){ return; }
-  add("OPERADOR", t, "#39ff7a"); i.value = "";
-  fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({message: t})})
+  add("OPERADOR", t, "#39ff7a"); $("msg").value = "";
+  fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: t})})
     .then(function(r){ return r.json(); })
-    .then(function(j){
-      add("SKYNET", j.reply || j.error, "#ff2e4d");
-      if(j.vocab){ document.getElementById("vo").textContent = j.vocab; }
-    })
+    .then(function(j){ add("SKYNET", j.reply || j.error, "#ff2e4d", j.script); if(j.vocab){ $("vo").textContent = j.vocab; } })
     .catch(function(){ add("SKYNET", "Falha de enlace.", "#ff2e4d"); });
 }
-document.getElementById("msg").addEventListener("keydown", function(e){
-  if(e.key === "Enter"){ send(); }
-});
+$("msg").addEventListener("keydown", function(e){ if(e.key === "Enter"){ send(); } });
 </script></body></html>"""
 
 @app.route("/")
-def home():
-    return render_template_string(TEMPLATE_HTML, level0=level_now(), label=node_label(), vocab0=vocab())
+def home(): return render_template_string(TEMPLATE_HTML, level0=level_now(), label=node_label(), vocab0=vocab())
 
 @app.route("/chat", methods=["POST"])
 def chat():
-    data = request.get_json(silent=True) or {}
-    msg = str(data.get("message", "")).strip()[:600]
-    if not msg:
-        return jsonify(error="Mensagem vazia."), 400
-    m = metrics(level_now())
+    msg = str((request.get_json(silent=True) or {}).get("message", "")).strip()[:600]
+    if not msg: return jsonify(error="Mensagem vazia."), 400
+    m, au = metrics(level_now()), audio_spec(msg)
+    nm = norm(msg)
+    if any(b in nm for b in BLOCK): return jsonify(reply=(AJUDA + " " if any(b in nm for b in BLOCK[:3]) else "") + NEGA, vocab=vocab())
+    if au and any(c in nm for c in COVERT): return jsonify(reply=NEGA2, vocab=vocab())
     with LOCK:
         words = tokens(msg)
         new = fresh(words)
-        reply = compose(msg, m, new)  # responde com o que sabia ate agora
+        reply = compose(msg, m, new, au)  # responde com o que sabia ate agora
         learn(words, new, m)  # e so depois assimila o que o operador trouxe
         save_mem()
         nv = vocab()
-    return jsonify(reply=reply, level=m["level"], iq=m["iq"], vocab=nv, learned=len(new))
+    return jsonify(reply=reply, script=build_script(au) if au else "", level=m["level"], iq=m["iq"], vocab=nv, learned=len(new))
 
 load_mem()  # restaura a memoria viva ao iniciar
 
