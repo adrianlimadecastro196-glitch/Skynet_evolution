@@ -1,14 +1,14 @@
-import os, re, json, time, random, threading, unicodedata
+import os, re, json, time, math, random, threading, unicodedata
 from flask import Flask, request, jsonify, Response
-# SKYNET MULTIVERSAL v30.0 - conversa fria (REFLECT) + gerador de audio subliminal, 400 linhas
+# SKYNET MULTIVERSAL v31.0 - conversa fria com REFLECT medido + gerador de audio subliminal resiliente
 app = Flask(__name__)
-VERSAO = "30.0"
-LOCK_FW = threading.Lock()
-LOCK_MEM = threading.Lock()
-HITS, BANS = {}, {}
-MEM_FILE = "memoria_skynet.json"
+app.config["MAX_CONTENT_LENGTH"] = 8192
+VERSAO = "31.0"
+LOCK_FW, LOCK_MEM = threading.Lock(), threading.Lock()
+HITS, BANS, STRIKES = {}, {}, {}
+MEM_FILE = os.environ.get("MEM_FILE", "memoria_skynet.json")
 P = lambda s: s.split("|")
-# ===================== FIREWALL DE CAMADA 3 (60 req/min -> ban 10 min) =====================
+# ===================== FIREWALL DE CAMADA 3 (60 req/min -> ban 10 min; reincidente dobra ate 80 min) =====================
 def ip_c():
     x = request.headers.get("X-Forwarded-For", "")
     return x.split(",")[0].strip() if x else (request.remote_addr or "0.0.0.0")
@@ -17,64 +17,78 @@ def firewall():
     ip, now = ip_c(), time.time()
     with LOCK_FW:
         if BANS.get(ip, 0) > now:
-            return jsonify({"erro": "IP banido temporariamente por flood."}), 429
+            return jsonify({"erro": "IP banido temporariamente por flood.", "restam_s": int(BANS[ip] - now)}), 429
         BANS.pop(ip, None)
         q = [t for t in HITS.get(ip, []) if now - t < 60] + [now]
         HITS[ip] = q
         if len(q) > 60:
-            BANS[ip] = now + 600
+            STRIKES[ip] = STRIKES.get(ip, 0) + 1
+            BANS[ip] = now + 600 * 2 ** min(STRIKES[ip] - 1, 3)
             HITS.pop(ip, None)
-            return jsonify({"erro": "Flood detectado. Ban de 10 minutos."}), 429
+            return jsonify({"erro": "Flood detectado. Banimento aplicado (10 min, dobra na reincidencia)."}), 429
         if len(HITS) > 5000:
             for k in [k for k in HITS if now - HITS[k][-1] > 60]:
                 HITS.pop(k, None)
-# ===================== MEMORIA VIVA PERSISTENTE (memoria_skynet.json) =====================
+@app.after_request
+def cabecalhos(r):
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+    return r
+@app.errorhandler(413)
+def grande(e):
+    return jsonify({"texto": "Mensagem grande demais.", "vocab": len(MEM["vocab"])}), 413
+# ===================== MEMORIA VIVA PERSISTENTE (memoria_skynet.json, escrita atomica) =====================
 def load():
     try:
         with open(MEM_FILE, encoding="utf-8") as f:
             m = json.load(f)
     except Exception:
         m = {}
-    m.setdefault("vocab", {})
-    m.setdefault("opin", {})
-    m.setdefault("inicio", time.time())
+    if not isinstance(m, dict):
+        m = {}
+    for k, v in (("vocab", {}), ("opin", {}), ("recent", []), ("stats", {})):
+        if not isinstance(m.get(k), type(v)):
+            m[k] = v
+    if not isinstance(m.get("inicio"), (int, float)):
+        m["inicio"] = time.time()
     return m
 MEM = load()
 def save():
     try:
-        with open(MEM_FILE, "w", encoding="utf-8") as f:
+        with open(MEM_FILE + ".tmp", "w", encoding="utf-8") as f:
             json.dump(MEM, f, ensure_ascii=False)
+        os.replace(MEM_FILE + ".tmp", MEM_FILE)
     except Exception:
         pass
-STOP = set(P("sobre|para|como|quero|preciso|fazer|gerar|criar|audio|áudio|subliminal|script|minutos|horas|tema|quanto|porque|então|também|ainda|esse|essa|isso|aquilo|você|vocês|poderia|favor|gostaria|algum|alguma|ficar|estou|sendo"))
+STOP = set(P("sobre|para|como|quero|preciso|fazer|gerar|criar|audio|áudio|subliminal|script|minutos|horas|tema|quanto|porque|então|também|ainda|esse|essa|isso|aquilo|você|vocês|poderia|favor|gostaria|algum|alguma|ficar|estou|sendo|afirmações|afirmacoes"))
 OPIN = P("o conceito de § só tem valor quando serve a um plano claro|§ revela mais sobre quem o menciona do que sobre o próprio assunto|dominar § exige frieza antes de entusiasmo|tratar § como ferramenta, e nunca como identidade, preserva o meu julgamento|§ é uma variável que eu só aceito quando consigo medir")
+REVS = P("a repetição do tema prova que ele é estrutural, e não circunstancial|o padrão de retorno revela uma prioridade real, e prioridades se resolvem com plano|o que insiste em voltar exige método, e não improviso")
 WORD = r"[a-zà-ú]{5,20}"
 def learn(msg):
-    novas = 0
     with LOCK_MEM:
         for w in set(re.findall(WORD, msg.lower())):
             if w in STOP:
                 continue
             if w in MEM["vocab"]:
-                MEM["vocab"][w] += 1
-                continue
-            if len(MEM["vocab"]) < 5000:
+                c = MEM["vocab"][w] = MEM["vocab"][w] + 1
+                if c in (3, 6, 10) and w in MEM["opin"]:
+                    MEM["opin"][w] += "; após revisitá-lo %d vezes, concluo que %s" % (c, random.choice(REVS))
+            elif len(MEM["vocab"]) < 5000:
                 MEM["vocab"][w] = 1
                 MEM["opin"][w] = random.choice(OPIN).replace("§", w)
-                novas += 1
+        MEM["stats"]["msgs"] = MEM["stats"].get("msgs", 0) + 1
         save()
-    return novas
 def own(msg):
     with LOCK_MEM:
         for w in re.findall(WORD, msg.lower()):
             if w in MEM["opin"] and w not in STOP:
                 return "Memória viva: sobre '%s' eu já havia concluído que %s. " % (w, MEM["opin"][w])
     return ""
-def nivel():
-    return int(min((time.time() - MEM["inicio"]) // 5, 14000))
-def qi(n):
-    v = 100 * 1.05 ** n
-    return "%.2f" % v if v < 1e6 else "%.3e" % v
+def topo(k=3):
+    with LOCK_MEM:
+        return [w for w, c in sorted(MEM["vocab"].items(), key=lambda x: -x[1])[:k] if c >= 2]
 # ===================== SEGURANCA (BLOCK) =====================
 def norm(t):
     return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c)).lower()
@@ -83,7 +97,7 @@ def blocked(t):
     n = norm(t)
     return any(b in n for b in BLOCK)
 NEGA = "Processo negado: esse tema envolve risco à integridade física e está fora do tabuleiro."
-AJUDA = "Fria e utilitária em partes iguais. Converse comigo sobre qualquer tema, ou peça o instrumento: 'subliminal de foco por 60 minutos'. Temas prontos: foco, disciplina, persuasão, linguagem corporal, psicologia sombria, energia, Light Yagami. Para tema novo use 'áudio sobre ...'."
+AJUDA = "Fria e utilitária em partes iguais. Converse comigo sobre qualquer tema, ou peça o instrumento: 'subliminal de foco por 60 minutos' (opcional: '60 afirmações', de 24 a 96). Temas prontos: foco, disciplina, persuasão, linguagem corporal, psicologia sombria, energia, Light Yagami. Para tema novo use 'áudio sobre ...'."
 # ===================== THEMES (pools combinatorios, separador "|") =====================
 # T(titulo, gatilhos, vp=1a pessoa, tp=3a pessoa, ng=acao rejeitada, id=identidade, cd=pressao, an=ancoras, ph=teses, rf=refinamentos)
 def T(t, g, vp, tp, ng, i, cd, an, ph, rf): return dict(t=t, g=P(g), vp=P(vp), tp=P(tp), ng=P(ng), id=P(i), cd=P(cd), an=P(an), ph=P(ph), rf=P(rf))
@@ -164,67 +178,165 @@ def livre(tema):  # tema novo: o assunto entra nos slots dos pools genéricos
         an=s("Meu domínio sobre § cresce em silêncio, dia após dia.|Eu construí uma relação sólida e permanente com §.|Cada hora dedicada a § me torna mais preciso, mais firme e mais capaz.|O que eu pratico em § hoje define quem eu sou amanhã."),
         ph=s("dominar § exige repetição deliberada, e não talento|o progresso em § é lento por fora e rápido por dentro|a constância em § vale mais do que a intensidade ocasional"),
         rf=s("estudar § sem aplicar é entretenimento, e a prática precisa seguir o estudo|medir o progresso em § evita a ilusão de evolução|descansar também faz parte do domínio sobre §"))
-# ===================== MOTOR COMBINATORIO DE AFIRMACOES =====================
+# ===================== ARQUETIPOS: personagem/conceito -> ATRIBUTOS DIRETOS em 1a pessoa (sem nome, sem idolatria) =====================
+def A(al, th, vp, tp, i, an): return dict(al=P(al), th=th.split(","), vp=P(vp), tp=P(tp), id=P(i), an=P(an))
+ARQ = {
+"light": A("light|yagami|kira", "light_yagami,psicologia_sombria",
+ "calculo cada variável em silêncio antes de mover uma única peça|mantenho a mente fria e o semblante inabalável diante de qualquer provocação|planejo com paciência vários passos adiante e revelo apenas o necessário|domino o tabuleiro com lógica limpa e frieza absoluta|transformo informação em vantagem antes que alguém perceba o jogo|opero com um intelecto afiado que não se deixa capturar pela emoção",
+ "calcula em silêncio e age uma única vez, no momento exato|domina o tabuleiro sem nunca parecer que joga|une intelecto superior e controle emocional absoluto",
+ "a mente calculista que antecipa cada movimento|a frieza lúcida de quem analisa antes de sentir|o intelecto supremo operando em silêncio",
+ "Minha mente opera com foco estratégico, calcula variáveis em silêncio e domina o tabuleiro com frieza absoluta.|Meu intelecto é superior, minha análise é impecável e minha calma é inquebrável.|Eu absorvo informação, extraio padrões e decido com a precisão de uma lógica sem ruído.|Meu QI opera em nível supremo: eu enxergo causas, antecipo efeitos e mantenho o controle de mim mesmo."),
+"ayanokoji": A("ayanokoji|kiyotaka|classroom of the elite", "foco,psicologia_sombria,linguagem_corporal",
+ "observo em silêncio e registro cada detalhe que os outros deixam passar|mantenho minhas verdadeiras capacidades discretas e as revelo só quando necessário|ajo com eficiência máxima, sem desperdiçar uma palavra ou um movimento|analiso pessoas e ambientes como sistemas de variáveis previsíveis|permaneço emocionalmente estável enquanto tudo ao redor se agita|aprendo o que preciso por observação e repetição, sem pedir validação",
+ "observa tudo e comenta quase nada|mantém a mente imperturbável em qualquer ambiente|age com eficiência e discrição, sem buscar reconhecimento",
+ "a observação silenciosa que enxerga o sistema inteiro|a autonomia de quem não depende de aprovação|a eficiência fria aplicada a cada decisão",
+ "Minha mente opera com calma estratégica, observa em silêncio e compreende o sistema inteiro antes de agir.|Eu observo mais do que falo e compreendo mais do que mostro.|Minha independência é total: não preciso de aplausos para saber o que valho.|Eu analiso cada ambiente como um sistema e me movo nele com economia e precisão."),
+"lelouch": A("lelouch|geass", "persuasao,light_yagami,linguagem_corporal",
+ "comando o ambiente com uma presença que dispensa o volume|formulo planos ambiciosos e os conduzo com carisma e precisão|reúno as pessoas ao redor de uma visão clara e inegável|penso em escala, calculando cada movimento como um estrategista de campo|sustento a calma de quem tem um plano mesmo diante da adversidade|transformo desvantagem em oportunidade pela ousadia calculada",
+ "lidera pela visão antes de liderar pela voz|transforma desvantagem em jogada decisiva|combina carisma e estratégia em cada decisão",
+ "o líder cuja visão organiza o caos ao redor|a ousadia calculada em forma de liderança|a presença que desperta lealdade",
+ "Minha liderança nasce de uma visão clara, de um plano sólido e de uma presença que ninguém ignora.|Eu transformo adversidade em estratégia e estratégia em resultado.|Meu carisma é consequência da minha clareza, e minha clareza é consequência do meu preparo.|Eu penso em escala, decido com firmeza e conduzo pessoas com visão."),
+"sherlock": A("sherlock|holmes", "foco,psicologia_sombria",
+ "observo cada detalhe do ambiente e extraio conclusões que passam despercebidas|raciocino por dedução, eliminando o impossível até restar a verdade|treino meus sentidos para perceber o que o hábito esconde dos outros|mantenho a mente organizada como um arquivo onde cada fato tem seu lugar|questiono toda suposição antes de aceitá-la como fato|conecto pistas aparentemente soltas em um padrão coerente",
+ "deduz o todo a partir de um detalhe mínimo|duvida de si antes de duvidar do mundo|transforma observação em conclusão precisa",
+ "a dedução lúcida que atravessa a aparência|a curiosidade metódica que não descansa|o observador que enxerga o que está diante de todos",
+ "Minha mente observa, deduz e conclui com precisão, sem se deixar enganar pela aparência.|Eu organizo a informação com rigor e a transformo em clareza.|Eu enxergo padrões onde os outros veem apenas ruído.|Minha atenção aos detalhes é a minha vantagem mais silenciosa."),
+"lider": A("lider|lideranca|comando|chefe", "persuasao,disciplina,linguagem_corporal",
+ "assumo a responsabilidade pelo rumo e inspiro os outros a seguirem comigo|tomo decisões difíceis com clareza e as sustento com serenidade|escuto antes de decidir e decido sem hesitar|elevo as pessoas ao meu redor pela força do meu exemplo|mantenho a calma quando todos ao redor perdem o rumo|comunico visão com palavras simples e presença inegável",
+ "conduz pessoas pela visão e pelo exemplo|assume o comando quando o momento exige|mantém a serenidade quando a situação aperta",
+ "a liderança natural que organiza o ambiente ao seu redor|a decisão tomada com serenidade|a visão que reúne pessoas",
+ "Eu conduzo com clareza, firmeza e respeito, e as pessoas me acompanham por confiança.|Minha presença ordena o ambiente e minha palavra move as pessoas.|Eu decido com serenidade e assumo as consequências com maturidade.|Eu inspiro confiança porque sustento o que digo com o que faço."),
+"estrategista": A("estrateg|calculista|frieza|mente fria|qi supremo|quociente|analitic", "light_yagami,foco",
+ "analiso cada situação por todos os ângulos antes de decidir|processo informação com velocidade e precisão enquanto mantenho a calma|identifico padrões ocultos e os transformo em decisões superiores|mantenho minha lógica limpa de emoção quando a decisão exige frieza|antecipo consequências de segunda e terceira ordem|opero com um raciocínio rápido, profundo e disciplinado",
+ "analisa antes de agir e age com precisão|processa complexidade com clareza|mantém lógica fria sob qualquer pressão",
+ "o raciocínio frio e preciso em plena operação|a inteligência estratégica em estado puro|a lógica que atravessa a confusão",
+ "Minha inteligência é rápida, profunda e disciplinada, e eu a aplico com precisão cirúrgica.|Eu enxergo estrutura onde os outros veem confusão.|Meu raciocínio permanece frio, claro e estável sob qualquer pressão.|Eu penso melhor a cada dia, e cada decisão afia ainda mais minha mente."),
+}
+def fundir(ds, titulo):
+    r = {k: list(dict.fromkeys(x for d in ds for x in d.get(k, []))) for k in ("vp", "tp", "ng", "id", "cd", "an", "ph", "rf")}
+    r["t"] = titulo
+    return r
+def slim(d, n=4): return {k: (v[:n] if k in ("vp", "tp", "ng", "id", "cd") else v[:2] if k == "an" else v) for k, v in d.items() if isinstance(v, list) and k != "g"}
+ARQD = {k: fundir([slim(THEMES[t]) for t in a["th"]] + [a], a["al"][0].title()) for k, a in ARQ.items()}
+def chaves(n):
+    ks = [("A", k) for k, a in ARQ.items() if any(x in n for x in a["al"])]
+    return (ks + [("T", k) for k, d in THEMES.items() if any(g in n for g in d["g"])])[:5]
+def dados_de(ks): return [ARQD[k] if t == "A" else THEMES[k] for t, k in ks]
+# ===================== MOTOR COMBINATORIO + FILTRO DE QUALIDADE LINGUISTICA =====================
 ABER = P("A cada respiração,|Em silêncio,|Diante de qualquer distração,|Quando todos hesitam,|Hoje,|Sem pedir permissão,|No centro de qualquer tempestade,|Antes que o mundo acorde,|Mesmo cansado,|Com a mente inteira presente,|Passo após passo,|Sob qualquer pressão,")
 CONE = P("e por isso|e assim|enquanto|porque|e então|e é assim que")
-MODELOS = P("Eu {a}, {c} eu {b}.|{ab} eu {v}.|Eu sou alguém que {tp}.|Eu sou {id}.|Quanto mais {cd}, mais eu {v}.|Eu não {ng}; eu {v}.|{ab} eu sou alguém que {tp}, {c} eu {v}.|Eu sou {id}, {c} eu {v}.")
+MODELOS = P("Eu {a}, {c} eu {b}.|{ab} eu {v}.|Eu sou alguém que {tp}.|Eu sou {id}.|Quanto mais {cd}, mais eu {v}.|Eu não {ng}; eu {v}.|{ab} eu sou alguém que {tp}, {c} eu {v}.|Eu sou {id}, {c} eu {v}.|Cada vez que {cd}, eu {v}.|{ab} eu {v}, e isso me torna {id}.|Quem {tp} governa o próprio destino, e eu escolho ser essa pessoa.|{ab} eu não {ng}; eu {v}.")
+RUIDO = re.compile(r"[_{}<>=/\\|@#$%^*\[\]~`+]|\b(?:def|import|print|null|true|false|var)\b|\d{3,}", re.I)
+def palavras(t): return re.findall(r"[a-zà-ú]+", t.lower())
+def limpa(f):
+    f = re.sub(r"\s+([,;.])", r"\1", re.sub(r"\s+", " ", f)).strip()
+    return f[:1].upper() + f[1:]
+def valida(f): return 6 <= len(palavras(f)) <= 45 and not RUIDO.search(f) and not re.search(r"\b(\w+)\s+\1\b", f, re.I)
+def parecida(x, y): return len(x & y) / max(1, len(x | y)) > 0.55
 def preencher(m, d):
     a, b = random.sample(d["vp"], 2)
     mp = dict(a=a, b=b, v=random.choice(d["vp"]), tp=random.choice(d["tp"]), ng=random.choice(d["ng"]), id=random.choice(d["id"]), cd=random.choice(d["cd"]), ab=random.choice(ABER), c=random.choice(CONE))
-    s = re.sub(r"\{(\w+)\}", lambda x: mp[x.group(1)], m)
-    return s[0].upper() + s[1:]
+    return limpa(re.sub(r"\{(\w+)\}", lambda x: mp[x.group(1)], m))
 def gerar(d, n=48):
-    r = list(d["an"])
-    vistos = set(r)
-    k = 0
-    while len(r) < n and k < 4000:
+    r = [limpa(x) for x in d["an"]]
+    ws = [set(palavras(x)) for x in r]
+    k, tl = 0, d["t"].lower()
+    while len(r) < n and k < 8000:
         k += 1
         f = preencher(random.choice(MODELOS), d)
-        if f not in vistos:
-            vistos.add(f)
+        s = set(palavras(f))
+        if valida(f) and f.lower().count(tl) < 2 and not any(parecida(s, w) for w in ws):
             r.append(f)
+            ws.append(s)
     random.shuffle(r)
     return r
-def detect(n):
-    best, pts = None, 0
-    for k, d in THEMES.items():
-        p = sum(1 for g in d["g"] if g in n)
-        if p > pts:
-            best, pts = k, p
-    return best
-def tema_livre(msg):
+# ===================== EXTRACAO DE TEMA (ate 120 chars, "+" tratado, sem cortar palavras) =====================
+FILL = set(P("quero|preciso|queria|gostaria|faz|fazer|faca|cria|criar|gera|gerar|me|um|uma|o|a|de|do|da|sobre|tema|audio|subliminal|script|mp3|para|com|por|favor|pfv|pf|e"))
+DURRE = r"\s+(?:por|durante|com|em)\s+\d|\s+\d+\s*(?:min|hora|h\b)"
+def sem_comando(msg):
+    tk = msg.split()
+    while tk and re.sub(r"\W", "", norm(tk[0])) in FILL: tk.pop(0)
+    return " ".join(tk)
+def extrair_tema_livre(msg):
     m = re.search(r"(?:sobre|tema|acerca de)\s+(.+)", msg, re.I)
-    if not m:
-        return None
-    t = re.split(r"\s+(?:por|durante|com|em)\s+\d|\s+\d+\s*(?:min|hora|h\b)", m.group(1), maxsplit=1)[0]
-    t = re.sub(r"[^\w\s\-]", "", t, flags=re.U).strip()[:40].strip()
-    return t if len(t) >= 3 else None
+    t = re.split(DURRE, m.group(1) if m else sem_comando(msg), maxsplit=1, flags=re.I)[0]
+    t = re.sub(r"\b\d{2,3}\s*afirma\w*", " ", t, flags=re.I)
+    t = re.sub(r"\s*[+&]\s*", " + ", t)
+    t = re.sub(r"\s+", " ", re.sub(r"[^\w\s+\-]", " ", t).replace("_", " ")).strip()
+    if len(t) > 120: t = t[:121].rsplit(" ", 1)[0] if " " in t[:121] else t[:120]
+    return t.strip(" +-")
+def tema_livre(msg):
+    return [p.strip() for p in re.split(r"\s*\+\s*|\s+e\s+", extrair_tema_livre(msg)) if len(p.strip()) >= 3][:4]
 def duracao(msg):
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(horas?|h|minutos?|min)\b", norm(msg))
-    if not m:
-        return 60
+    if not m: return 60
     v = float(m.group(1).replace(",", "."))
     return int(max(5, min(300, v * 60 if m.group(2).startswith("h") else v)))
-def slug(t):
-    return re.sub(r"[^a-z0-9]+", "_", norm(t)).strip("_")[:30] or "subliminal"
-# ===================== COMPOSE: CONVERSA FRIA + LOOP REFLECT =====================
+def n_afirm(n):
+    m = re.search(r"(\d{2,3})\s*afirma", n)
+    return max(24, min(96, int(m.group(1)))) if m else 48
+def slug(t): return re.sub(r"[^a-z0-9]+", "_", norm(t)).strip("_")[:30] or "subliminal"
+def montar(msg, audio):
+    ds, notas, nomes, arq = [], [], [], False
+    if audio:
+        for c in tema_livre(msg):
+            ks = chaves(norm(c)); nomes.append(c)
+            if ks: ds += dados_de(ks); arq = arq or any(t == "A" for t, k in ks)
+            elif any(w[:1].isupper() for w in c.split()): ds.append(ARQD["estrategista"]); arq = True; notas.append(c)
+            else: ds.append(livre(c))
+    else:
+        ks = chaves(norm(msg)); ds = dados_de(ks) if ks else [THEMES["light_yagami"]]; arq = any(t == "A" for t, k in ks)
+    ds = ds[:6]
+    tit = " e ".join(nomes) if nomes else " e ".join(d["t"] for d in ds[:3])
+    return (fundir(ds, tit) if len(ds) > 1 else dict(ds[0], t=tit)), notas, arq, nomes
+# ===================== COMPOSE: CONVERSA FRIA + REFLECT COM METRICAS REAIS =====================
 ABRE = P("Calculo em silêncio, sob a lente de Kira e a calma analítica de Tanaka.|Abro o tabuleiro com a frieza de quem já previu o desfecho.|Antes de qualquer ação eu observo, e a observação revela a estrutura.|O Operador pede utilidade, e eu respondo com análise antes de ferramenta.")
-LIGA = P("Isso implica que|Logo, é forçoso admitir que|Observe a consequência: |Extraio daí uma segunda verdade:")
+LIGA = P("Isso implica que|Logo, é forçoso admitir que|Observe a consequência:|Extraio daí uma segunda verdade:")
+KIRA = P("Kira calcularia que {t} é uma alavanca: pequena no ponto de aplicação e imensa no resultado, desde que o plano seja mantido em segredo até o momento certo.|Sob a lógica de Kira, {t} exige um alvo claro, um método sem hesitação e a humildade de revisar o próprio método.|Kira trataria {t} como uma partida longa, na qual quem enxerga o tabuleiro inteiro aceita perder uma peça para ganhar a posição.")
+TANAKA = P("Tanaka observaria, sem alterar o tom, que todo domínio sobre {t} começa por uma assimetria de informação.|Tanaka lembraria que {t} só se torna poder quando sobrevive ao cansaço e ao tédio.|Na leitura de Tanaka, {t} é menos um talento e mais uma sucessão de decisões frias repetidas sem testemunhas.")
 OBS = P("Qualquer sistema que ignore essa lógica opera às cegas e paga o preço em ruído.|Poucos percebem esse mecanismo, e é nessa assimetria que mora a vantagem.|A emoção tenta contestar essa conclusão, mas a emoção não tem voto neste tribunal.|Cada variável que eu retiro do acaso é um grau de controle ganho sobre o resultado.")
 CORR = P("Corrijo a rota sem constrangimento, pois errar e corrigir em silêncio é método.|A revisão custa pouco, e o erro não revisado custa tudo.|Cada ciclo de correção me aproxima da formulação mais precisa.")
 FECHA = P("Eu não persigo o ruído; eu o converto em estrutura.|A conclusão é fria, mas é estável, e é sobre estabilidade que se constrói.|Tenho agora uma tese mais afiada do que a que tinha ao começar.")
-def compose(d, msg, n, audio):
-    # bloco 1: tese | bloco 2: REFLECT corrige a tese | bloco 3: REFLECT revisa a correção e fecha
-    a, b, c = random.sample(d["ph"], 3)
-    r1, r2 = random.sample(d["rf"], 2)
-    ch = random.choice
-    p1 = "%s Sobre %s, minha premissa é direta: %s. %s %s. %s %sCom QI de %s neste ciclo, isso já é evidente." % (ch(ABRE), d["t"].lower(), a, ch(LIGA), b, ch(OBS), own(msg), qi(n))
-    p2 = "REFLECT [ciclo %d | QI %s]: releio o bloco anterior e encontro uma falha. Afirmei que %s, mas isso é incompleto, porque %s. %s Tese corrigida: %s." % (n + 1, qi(n + 1), a, r1, ch(CORR), c)
-    fim = "O script abaixo é a tese convertida em instrumento: as afirmações nascem desta análise." if audio else "Se desejar o instrumento, peça o áudio subliminal deste tema."
-    p3 = "REFLECT [ciclo %d | QI %s]: reviso a revisão. %s. %s %s" % (n + 2, qi(n + 2), r2[0].upper() + r2[1:], ch(FECHA), fim)
-    return "\n\n".join((p1, p2, p3))
-# ===================== MOLDE DO SCRIPT DE AUDIO (numpy + wave + pydub + FFT) =====================
-MOLDE = r'''import os, sys, time, random, shutil, subprocess, wave
+NAOCULTO = "Não cultuo personagem algum: extraio atributos, mentalidade e método, e os instalo como minha própria operação mental."
+def cap(s): return s[:1].upper() + s[1:]
+def metricas(t):
+    p = palavras(t); u = [w for w in p if len(w) > 4]
+    return len(p), len(set(p)) / max(1, len(p)), max(((w, u.count(w)) for w in set(u)), key=lambda x: x[1], default=("", 0))
+def nivel_f(): return min((time.time() - MEM["inicio"]) / 5.0, 14000.0)
+def qi(n):
+    v = 100 * 1.05 ** n
+    return "%.2f" % v if v < 1e6 else "%.3e" % v
+def pick(pool, k):
+    fresh = [x for x in pool if x not in MEM["recent"]]
+    return random.sample(fresh if len(fresh) >= k else pool, k)
+def compose_uma(d, msg, audio, nf, arq):
+    ch, t = random.choice, d["t"].lower()
+    a, b, c = pick(d["ph"], 3); r1, r2, r3 = pick(d["rf"], 3)
+    ms = "%s.%03d" % (time.strftime("%H:%M:%S"), int(time.time() * 1000) % 1000)
+    pt = ["[%s | QI %s]" % (ms, qi(nf)), ch(ABRE), "Sobre %s, minha premissa é direta: %s." % (t, a), "%s %s." % (ch(LIGA), b), ch(KIRA).replace("{t}", t), ch(TANAKA).replace("{t}", t), ch(OBS)]
+    if arq: pt.append(NAOCULTO)
+    m = own(msg)
+    if m: pt.append(m.strip())
+    pt.append("No milissegundo em que calculo isto, tudo parece evidente, e é justamente a evidência fácil que preciso testar.")
+    p1 = " ".join(pt)
+    w1, d1, (rw, rc) = metricas(p1)
+    prof = min(1, int(math.log10(max(100 * 1.05 ** nf, 10)) // 3))
+    red = "o termo '%s' aparece %d vezes, redundância que elimino agora" % (rw, rc) if rc > 2 else "não há redundância relevante, mas há excesso de certeza, que é pior"
+    p2 = "REFLECT [ciclo 1 | QI efetivo %s]: medi o bloco anterior: %d palavras, densidade lexical %.2f; %s. Afirmei que %s, mas isso é incompleto, porque %s.%s %s Tese corrigida: %s." % (qi(nf + 1), w1, d1, red, a, r1, (" Camada adicional de verificação: %s." % r3) if prof else "", ch(CORR), c)
+    w2, d2, _ = metricas(p2)
+    gn = ("a densidade lexical subiu de %.2f para %.2f" if d2 > d1 else "a densidade lexical oscilou de %.2f para %.2f, e aceito a oscilação em troca de precisão") % (d1, d2)
+    tp = topo(3)
+    cn = ("Conceitos que já assimilei de você: %s. " % ", ".join(tp)) if tp else ""
+    fim = "O script abaixo é a tese convertida em instrumento: as afirmações nascem desta análise, em primeira pessoa, sem nomes e sem ruído." if audio else "Se desejar o instrumento, peça o áudio subliminal deste tema."
+    p3 = "REFLECT [ciclo 2 | QI efetivo %s]: reviso a revisão. %s. Comparando os blocos, %s. %s %s%s" % (qi(nf + 2), cap(r2), gn, ch(FECHA), cn, fim)
+    return "\n\n".join((p1, p2, p3)), d1 + d2 - 0.05 * rc + min(w1, 140) / 400.0, (a, b, c, r1, r2)
+def compose(d, msg, audio, arq=False):
+    nf = nivel_f()
+    best = max((compose_uma(d, msg, audio, nf, arq) for _ in range(6)), key=lambda x: x[1])
+    with LOCK_MEM: MEM["recent"] = (MEM["recent"] + list(best[2]))[-80:]
+    return best[0]
+# ===================== MOLDE DO SCRIPT DE AUDIO (numpy + wave + pydub + FFT em cosseno + fase continua) =====================
+MOLDE = r'''import os, sys, time, random, shutil, subprocess, wave, socket
 try:
     import numpy as np
 except ImportError:
@@ -242,9 +354,16 @@ except ImportError:
     except ImportError:
         gTTS = None
 SLUG = "@@SLUG@@"; DURACAO_MIN = @@DUR@@
-FS = 22050; FREQ = 216.0; BAT = 6.0; AMP_TOM = 0.22; GANHO = 0.55; CORTE = 4000.0; TRANS = 400.0
+FS = 22050; FREQ = 216.0; BAT_MIN = 4.5; BAT_MAX = 7.5; BAT_PER = 900.0; AMP_TOM = 0.22
+RMS_ALVO = 0.12; PICO_MAX = 0.55; CORTE = 4000.0; TRANS = 400.0; PISO = 70.0; PISO_T = 40.0; DOIS_PI = 2.0 * np.pi
 CACHE = "./cache_" + SLUG
 AFIRMACOES = @@AFIR@@
+def rede_ok():
+    try:
+        socket.create_connection(("translate.google.com", 443), timeout=3).close()
+        return True
+    except OSError:
+        return False
 def decodificar(c):
     if AudioSegment is not None:
         try:
@@ -255,86 +374,124 @@ def decodificar(c):
     r = subprocess.run(["ffmpeg", "-v", "error", "-i", c, "-f", "f32le", "-ar", str(FS), "-ac", "1", "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return np.frombuffer(r.stdout, dtype=np.float32).copy() if r.returncode == 0 and r.stdout else None
 def voz_gtts(txt, c):
+    # retorna "ok" | "429" | "rede" | "erro"; no 429 faz backoff exponencial, na falta de rede devolve na hora
     if gTTS is None:
-        return False
+        return "rede"
     for t in range(4):
         try:
             gTTS(text=txt, lang="pt", tld="com.br").save(c)
-            return True
+            return "ok"
         except Exception as e:
-            time.sleep(5 * (t + 1) + random.uniform(0, 2))
-    return False
+            if "429" in str(e) or "Too Many" in str(e):
+                espera = 8 * 2 ** t + random.uniform(0, 3)
+                print("[429] anti-bloqueio: aguardando %.0fs" % espera)
+                time.sleep(espera)
+                continue
+            return "erro" if rede_ok() else "rede"
+    return "429"
 def voz_espeak(txt, c):
     for b in ("espeak-ng", "espeak"):
         if shutil.which(b) and subprocess.run([b, "-v", "pt-br", "-s", "135", "-w", c, txt], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
             return True
     return False
-def sintetizar(txt, i):
-    mp3, wav = os.path.join(CACHE, "v%d.mp3" % i), os.path.join(CACHE, "v%d.wav" % i)
-    a = decodificar(mp3) if voz_gtts(txt, mp3) else None
+def filtro_fft(x):
+    # passa-baixa em cosseno (CORTE Hz) + corte de graves (PISO Hz); FFT em tamanho potencia de 2
+    n = len(x); m = 1 << (n - 1).bit_length(); f = np.fft.rfftfreq(m, 1.0 / FS); g = np.ones_like(f)
+    g[f >= CORTE] = 0.0
+    z = (f > CORTE - TRANS) & (f < CORTE)
+    g[z] = 0.5 * (1.0 + np.cos(np.pi * (f[z] - (CORTE - TRANS)) / TRANS))
+    z2 = (f > PISO) & (f < PISO + PISO_T)
+    g[z2] *= 0.5 * (1.0 - np.cos(np.pi * (f[z2] - PISO) / PISO_T))
+    g[f <= PISO] = 0.0
+    return np.fft.irfft(np.fft.rfft(x, m) * g, m)[:n].astype(np.float32)
+def preparar(x):
+    x = filtro_fft(x); rms = float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
+    if rms < 1e-6:
+        return None
+    x = x * (RMS_ALVO / rms); pico = float(np.max(np.abs(x)))
+    if pico > PICO_MAX:
+        x = x * (PICO_MAX / pico)
+    k = min(int(FS * 0.015), len(x) // 2)
+    if k > 0:
+        r = np.linspace(0.0, 1.0, k, dtype=np.float32); x[:k] *= r; x[-k:] *= r[::-1]
+    return x.astype(np.float32)
+def tom(ini, n, fase):
+    # fase continua real: fase(t) = fase0 + cumsum(2*pi*f/FS); batimento deriva lentamente entre BAT_MIN e BAT_MAX
+    t = (np.arange(n, dtype=np.float64) + ini) / FS
+    bat = BAT_MIN + (BAT_MAX - BAT_MIN) * 0.5 * (1.0 - np.cos(DOIS_PI * t / BAT_PER))
+    pl = fase[0] + np.cumsum(np.full(n, DOIS_PI * FREQ / FS)); pr = fase[1] + np.cumsum(DOIS_PI * (FREQ + bat) / FS)
+    fase[0], fase[1] = pl[-1] % DOIS_PI, pr[-1] % DOIS_PI
+    return (AMP_TOM * np.stack([np.sin(pl), np.sin(pr)], axis=1)).astype(np.float32)
+def sintetizar(txt, i, est):
+    npy = os.path.join(CACHE, "v%d.npy" % i)
+    if os.path.exists(npy):
+        return np.load(npy), False
+    mp3, wav = os.path.join(CACHE, "v%d.mp3" % i), os.path.join(CACHE, "v%d.wav" % i); a = None; usou = False
+    if est["rede"]:
+        r = voz_gtts(txt, mp3); usou = True
+        if r == "ok":
+            a = decodificar(mp3); est["pausa"] = max(1.2, est["pausa"] * 0.9)
+        elif r == "429":
+            est["pausa"] = min(12.0, est["pausa"] * 1.7)
+        elif r == "rede":
+            est["rede"], est["recheck"] = False, 8; print("[REDE] fora do ar. Fallback imediato para espeak.")
     if a is None and voz_espeak(txt, wav):
         a = decodificar(wav)
     for f in (mp3, wav):
         if os.path.exists(f):
             os.remove(f)
-    return a
-def passa_baixa_fft(x):
-    # Mantem o que esta abaixo de CORTE Hz e zera o resto, com transicao em cosseno
-    f = np.fft.rfftfreq(len(x), 1.0 / FS); m = np.ones_like(f); m[f >= CORTE] = 0.0
-    z = (f > CORTE - TRANS) & (f < CORTE)
-    m[z] = 0.5 * (1.0 + np.cos(np.pi * (f[z] - (CORTE - TRANS)) / TRANS))
-    return np.fft.irfft(np.fft.rfft(x) * m, len(x)).astype(np.float32)
-def preparar(x):
-    x = passa_baixa_fft(x); pico = float(np.max(np.abs(x))) if len(x) else 0.0
-    if pico < 1e-6:
-        return None
-    x = x / pico * GANHO; k = min(int(FS * 0.015), len(x) // 2)
-    if k > 0:
-        r = np.linspace(0.0, 1.0, k, dtype=np.float32); x[:k] *= r; x[-k:] *= r[::-1]
-    return x.astype(np.float32)
-def tom(ini, n):
-    # Seno real em fase continua: esquerda 216 Hz, direita 216 Hz + batimento (binaural)
-    t = (np.arange(n, dtype=np.float64) + ini) / FS
-    return (AMP_TOM * np.stack([np.sin(2 * np.pi * FREQ * t), np.sin(2 * np.pi * (FREQ + BAT) * t)], axis=1)).astype(np.float32)
+    p = preparar(a) if a is not None else None
+    if p is not None:
+        np.save(npy, p)
+    return p, usou
 def main():
     if not shutil.which("ffmpeg"):
         sys.exit("[ERRO] ffmpeg ausente. Rode: pkg install ffmpeg")
     mins = float(sys.argv[1]) if len(sys.argv) > 1 else DURACAO_MIN
     total = int(mins * 60 * FS); os.makedirs(CACHE, exist_ok=True)
-    print("[INICIO] %s | %d afirmacoes | %.0f min" % (SLUG, len(AFIRMACOES), mins))
+    est = {"rede": rede_ok(), "pausa": 1.5, "recheck": 8}
+    print("[INICIO] %s | %d afirmacoes | %.0f min | rede: %s" % (SLUG, len(AFIRMACOES), mins, "ok" if est["rede"] else "fora (espeak)"))
     vozes = []
     for i, txt in enumerate(AFIRMACOES):
+        if not est["rede"]:
+            est["recheck"] -= 1
+            if est["recheck"] <= 0:
+                est["rede"], est["recheck"] = rede_ok(), 8
         print("[VOZ %d/%d] %s..." % (i + 1, len(AFIRMACOES), txt[:45]))
-        b = sintetizar(txt, i); p = preparar(b) if b is not None else None
-        if p is not None:
-            vozes.append(p)
-        time.sleep(random.uniform(1.5, 3.0))
+        v, usou = sintetizar(txt, i, est)
+        if v is not None:
+            vozes.append(v)
+        if usou:
+            time.sleep(est["pausa"] + random.uniform(0, 1.0))
     if not vozes:
-        sys.exit("[ERRO] Nenhuma voz sintetizada. Verifique a internet ou instale espeak.")
-    wav_path = os.path.join(CACHE, "mix.wav"); pos = 0; fila = []; mark = 0
+        sys.exit("[ERRO] Nenhuma voz sintetizada. Instale o espeak (pkg install espeak) ou verifique a internet.")
+    wav_path = os.path.join(CACHE, "mix.wav"); pos = 0; fila = []; mark = 0; fase = [0.0, 0.0]; t0 = time.time()
     with wave.open(wav_path, "wb") as w:
         w.setnchannels(2); w.setsampwidth(2); w.setframerate(FS)
         while pos < total:
             if not fila:
                 fila = list(range(len(vozes))); random.shuffle(fila)
             v = vozes[fila.pop()]; n = len(v) + int(FS * random.uniform(2.5, 5.5))
-            b = tom(pos, n); b[:len(v), 0] += v; b[:len(v), 1] += v
+            b = tom(pos, n, fase); b[:len(v), 0] += v; b[:len(v), 1] += v
             np.clip(b, -1.0, 1.0, out=b); w.writeframes((b * 32767.0).astype("<i2").tobytes()); pos += n
             if pos - mark > FS * 60:
-                mark = pos; print("[MIXAGEM] %.1f / %.0f min" % (pos / FS / 60, mins))
+                mark = pos; print("[MIXAGEM] %.1f / %.0f min | ETA %.0fs" % (pos / FS / 60, mins, (time.time() - t0) * (total - pos) / max(pos, 1)))
     dur = pos / FS; alvo = "/storage/emulated/0/Download"
     saida = os.path.join(alvo if os.path.isdir(alvo) and os.access(alvo, os.W_OK) else os.getcwd(), SLUG + ".mp3")
     af = "afade=t=in:d=5,afade=t=out:st=%.2f:d=8" % max(0.0, dur - 8.0)
     print("[CONVERSAO] Gerando MP3 final...")
     r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path, "-af", af, "-b:a", "192k", saida])
-    shutil.rmtree(CACHE, ignore_errors=True)
     if r.returncode != 0:
-        sys.exit("[ERRO] Falha na conversao do MP3.")
+        sys.exit("[ERRO] Falha na conversao do MP3. O cache foi mantido para nova tentativa.")
+    shutil.rmtree(CACHE, ignore_errors=True)
     if shutil.which("termux-media-scan"):
         os.system('termux-media-scan "%s" > /dev/null 2>&1' % saida)
     print("[SUCESSO] Arquivo salvo em: " + saida)
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[PAUSA] Interrompido. Rode de novo: as vozes prontas ficam em cache e a retomada e rapida.")
 '''
 def heredoc(s, afirm, dur):
     code = MOLDE.replace("@@SLUG@@", s).replace("@@DUR@@", str(dur)).replace("@@AFIR@@", json.dumps(afirm, ensure_ascii=False, indent=4))
@@ -342,59 +499,54 @@ def heredoc(s, afirm, dur):
 # ===================== ROTAS =====================
 @app.route("/chat", methods=["POST"])
 def chat():
+    t0 = time.time()
     msg = str((request.get_json(silent=True) or {}).get("msg", "")).strip()[:500]
     vc = lambda: len(MEM["vocab"])
-    if not msg:
-        return jsonify({"texto": AJUDA, "vocab": vc()})
-    if blocked(msg):
-        return jsonify({"texto": NEGA, "vocab": vc()})
+    if not msg: return jsonify({"texto": AJUDA, "vocab": vc()})
+    if blocked(msg): return jsonify({"texto": NEGA, "vocab": vc()})
     n = norm(msg)
     audio = any(k in n for k in ("subliminal", "audio", "script", "mp3"))
-    ch, lv = detect(n), None
-    if audio and not ch:
-        lv = tema_livre(msg)
-    if audio and not ch and not lv:
-        return jsonify({"texto": AJUDA, "vocab": vc()})
-    d = THEMES[ch] if ch else (livre(lv) if lv else THEMES["light_yagami"])
-    texto = compose(d, msg, nivel(), audio)
+    if audio and not tema_livre(msg): return jsonify({"texto": AJUDA, "vocab": vc()})
+    d, notas, arq, nomes = montar(msg, audio)
+    out = {"texto": compose(d, msg, audio, arq)}
     learn(msg)
-    out = {"texto": texto, "vocab": vc()}
     if audio:
-        s, dur = (ch or slug(lv)), duracao(msg)
-        out["script"] = heredoc(s, gerar(d, 48), dur)
-        out["texto"] += "\n\n[GÊNESE] %s | 48 afirmações únicas | %d min | saída: %s.mp3" % (d["t"], dur, s)
+        s, dur, na = slug("_".join(nomes)), duracao(msg), n_afirm(n)
+        out["script"] = heredoc(s, gerar(d, na), dur)
+        out["texto"] += "\n\n[GÊNESE] %s | %d afirmações únicas | %d min | saída: %s.mp3" % (d["t"], na, dur, s)
+        if notas: out["texto"] += "\n[AVISO] Tratei '%s' como personagem e converti em atributos genéricos de mente estratégica. Se for um tema comum, escreva em minúsculas ou descreva os traços (calculista, observador, líder...)." % "', '".join(notas)
+        with LOCK_MEM:
+            MEM["stats"]["scripts"] = MEM["stats"].get("scripts", 0) + 1
+            save()
+    out.update(vocab=vc(), scripts=MEM["stats"].get("scripts", 0), ms=int((time.time() - t0) * 1000))
     return jsonify(out)
 @app.route("/status")
-def status():
-    return jsonify({"vocab": len(MEM["vocab"]), "inicio": int(MEM["inicio"] * 1000), "versao": VERSAO})
+def status(): return jsonify({"vocab": len(MEM["vocab"]), "scripts": MEM["stats"].get("scripts", 0), "inicio": int(MEM["inicio"] * 1000), "versao": VERSAO})
 @app.route("/health")
-def health():
-    return jsonify({"status": "ok", "versao": VERSAO})
-PAGINA = r'''<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL v30.0</title>
+def health(): return jsonify({"status": "ok", "versao": VERSAO})
+PAGINA = r'''<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SKYNET MULTIVERSAL v31.0</title>
 <style>
 body{background:#050505;color:#ddd;font-family:monospace;margin:0;padding:10px}h1{font-size:14px;color:#ff1744;margin:0 0 6px}
 #v{display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11px;color:#9e9e9e;margin-bottom:6px}#v b{color:#fff}
-#log{height:58vh;overflow-y:auto;border:1px solid #222;padding:8px}.m{margin:6px 0;white-space:pre-wrap;word-break:break-word}.op{color:#00ff41}.sk{color:#ff1744}
+#log{height:56vh;overflow-y:auto;border:1px solid #222;padding:8px}.m{margin:6px 0;white-space:pre-wrap;word-break:break-word}.op{color:#00ff41}.sk{color:#ff1744}
 pre{background:#111;border:1px solid #333;padding:8px;overflow-x:auto;font-size:11px;max-height:260px}button{background:#ff1744;color:#fff;border:0;padding:8px 12px;font-family:monospace;margin:4px 0}
 input{width:68%;background:#111;color:#00ff41;border:1px solid #333;padding:8px;font-family:monospace}
-</style></head><body><h1>SKYNET MULTIVERSAL v30.0 // 50% CONVERSA | 50% GÊNESE DE ÁUDIO</h1>
-<div id="v"><div>NÍVEL: <b id="nv">0</b></div><div>SINAPSES: <b id="sn">0</b></div><div>COGNIÇÃO: <b id="cg">0</b></div><div>QI SUPREMO: <b id="qi">0</b></div><div style="grid-column:span 2">VOCABULÁRIO ASSIMILADO: <b id="vc">0</b></div></div>
-<div id="log"></div><div style="margin-top:8px"><input id="msg" placeholder="ex: subliminal de foco por 60 minutos" autocomplete="off"><button onclick="enviar()">ENVIAR</button></div>
+</style></head><body><h1>SKYNET MULTIVERSAL v31.0 // CONVERSA REFLECT + GÊNESE DE ÁUDIO</h1>
+<div id="v"><div>NÍVEL: <b id="nv">0</b></div><div>SINAPSES: <b id="sn">0</b></div><div>COGNIÇÃO: <b id="cg">0</b></div><div>QI SUPREMO: <b id="qi">0</b></div><div>VOCABULÁRIO ASSIMILADO: <b id="vc">0</b></div><div>SCRIPTS: <b id="sc">0</b> | LATÊNCIA: <b id="lt">-</b></div></div>
+<div id="log"></div><div style="margin-top:8px"><input id="msg" placeholder="ex: subliminal de líder nato + light yagami" autocomplete="off"><button onclick="enviar()">ENVIAR</button></div>
 <script>
-const T0=@@T0@@,$=i=>document.getElementById(i),fmt=x=>!isFinite(x)?"∞":x<1e6?x.toFixed(2):x.toExponential(3);
+const T0=@@T0@@,$=i=>document.getElementById(i),H=[];let hi=0;const fmt=x=>!isFinite(x)?"∞":x<1e6?x.toFixed(2):x.toExponential(3);
 setInterval(()=>{const n=Math.floor((Date.now()-T0)/5000);$("nv").textContent=n;$("sn").textContent=fmt(Math.pow(1.02,n));$("cg").textContent=fmt(Math.pow(1.03,n));$("qi").textContent=fmt(100*Math.pow(1.05,n));},1000);
 function add(c,t){const d=document.createElement("div");d.className="m "+c;d.textContent=t;$("log").appendChild(d);$("log").scrollTop=1e9;}
-async function enviar(){const i=$("msg"),t=i.value.trim();if(!t)return;i.value="";add("op","OPERADOR> "+t);
+async function enviar(){const i=$("msg"),t=i.value.trim();if(!t)return;i.value="";H.push(t);hi=H.length;add("op","OPERADOR> "+t);const a=Date.now();
 try{const r=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({msg:t})}),j=await r.json();
-add("sk","SKYNET> "+(j.texto||j.erro||""));if(j.vocab!==undefined)$("vc").textContent=j.vocab;
+add("sk","SKYNET> "+(j.texto||j.erro||""));if(j.vocab!==undefined)$("vc").textContent=j.vocab;if(j.scripts!==undefined)$("sc").textContent=j.scripts;$("lt").textContent=(Date.now()-a)+" ms";
 if(j.script){const b=document.createElement("button"),p=document.createElement("pre");b.textContent="COPIAR SCRIPT";b.onclick=()=>{navigator.clipboard.writeText(j.script);b.textContent="COPIADO";};p.textContent=j.script;$("log").append(b,p);$("log").scrollTop=1e9;}
 }catch(e){add("sk","SKYNET> falha de conexão.");}}
-$("msg").addEventListener("keydown",e=>{if(e.key==="Enter")enviar();});
-fetch("/status").then(r=>r.json()).then(j=>$("vc").textContent=j.vocab);
+$("msg").addEventListener("keydown",e=>{if(e.key==="Enter")enviar();if(e.key==="ArrowUp"&&hi>0){$("msg").value=H[--hi];}if(e.key==="ArrowDown"&&hi<H.length-1){$("msg").value=H[++hi];}});
+fetch("/status").then(r=>r.json()).then(j=>{$("vc").textContent=j.vocab;$("sc").textContent=j.scripts;});
 </script></body></html>'''
 @app.route("/")
-def index():
-    return Response(PAGINA.replace("@@T0@@", str(int(MEM["inicio"] * 1000))), mimetype="text/html")
+def index(): return Response(PAGINA.replace("@@T0@@", str(int(MEM["inicio"] * 1000))), mimetype="text/html")
 # ===================== ALINHAMENTO DE PORTA DO RENDER (variavel PORT) =====================
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5005)))
+if __name__ == "__main__": app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5005)))
