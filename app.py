@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# SKYNET MULTIVERSAL V29.0 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
+# SKYNET MULTIVERSAL V29.1 - Matrix / Skynet / Tanaka / Kira (persona ficticia)
 # Memoria viva + motor de projetos de audio (binaural + afirmacoes) gerado sob demanda.
 import os, re, json, time, hashlib, threading, unicodedata
 from flask import Flask, request, jsonify, render_template_string
@@ -203,54 +203,105 @@ def audio_spec(msg):
     for name, row in PRESETS.items():
         keys, beat, car, aff = row.split("|")
         if any(k in nm for k in keys.split(",")): return dict(tema=name, beat=int(beat), car=int(car), aff=aff.split(";"))
-    t = " ".join([w for w in tokens(msg) if not any(x in norm(w) for x in TRIG)][:3]) or "equilibrio"
+    miudas = {"de", "do", "da", "um", "uma", "em", "no", "na", "os", "as", "com", "por", "que", "ao", "dos", "das"}
+    ws = [w for w in re.findall(r"[a-zA-ZÀ-ÿ]{2,20}", msg.lower()) if w not in STOP and w not in miudas and not any(x in norm(w) for x in TRIG)]
+    t = " ".join(ws[:4]) or "equilibrio"  # o tema vira o nome do arquivo (ex.: qi infinito permanente)
     return dict(tema=t, beat=10, car=200, aff=[a.format(t=t) for a in GENERIC.split(";")])
 
+RESERV = {"os", "sys", "wave", "time", "random", "shutil", "hashlib", "argparse", "tempfile", "subprocess", "numpy", "pydub", "gtts", "audio", "test", "main"}
+
 def slug(au):
-    return re.sub(r"\W+", "_", norm(au["tema"])).strip("_") or "audio"
+    nome = re.sub(r"\W+", "_", norm(au["tema"])).strip("_") or "audio"
+    return nome + "_audio" if nome in RESERV else nome  # evita sombrear modulos (ex.: numpy.py)
 
 def band(hz):
     return "delta" if hz < 4 else "theta" if hz < 8 else "alpha" if hz < 13 else "beta"
 
 TPL = """#!/usr/bin/env python3
-# SKYNET MULTIVERSAL V29.0 - projeto de audio: @TEMA@ (uso pessoal)
-# Termux: pkg install python ffmpeg espeak python-numpy && pip install pydub
-# Uso: python3 audio_@SLUG@.py [minutos] [voz_db]   ex.: python3 audio_@SLUG@.py 15 -24
-# Fones de ouvido, volume baixo, nunca ao dirigir; pare se sentir tontura ou desconforto.
-import os, sys, wave, shutil, tempfile, subprocess
+# -*- coding: utf-8 -*-
+# SKYNET MULTIVERSAL V29.1 - @TEMA@  |  gera @SLUG@.mp3 (tom binaural + afirmacoes em voz baixa)
+# Dependencias (Termux, uma vez):  pkg install python ffmpeg espeak python-numpy && pip install pydub
+# Voz online opcional:             pip install gTTS      (use --motor gtts)
+# Uso:  python3 @SLUG@.py                          sessao de 10 min
+#       python3 @SLUG@.py --min 20 --voz-db -26    20 min, voz mais baixa
+#       python3 @SLUG@.py --teste                  30 s, so para validar o ambiente
+# Seguranca: fones de ouvido, volume baixo, nunca ao dirigir; pare se sentir tontura ou desconforto.
+import argparse, hashlib, os, random, shutil, subprocess, sys, tempfile, time, wave
 import numpy as np
 from pydub import AudioSegment
 from pydub.effects import normalize
 
 TEMA = @TEMAR@
+SLUG = "@SLUG@"
 BEAT_INICIO, BEAT_ALVO, CARRIER = @BI@, @BEAT@, @CAR@  # Hz: entra em alfa e migra para a banda-alvo
 AFIRMACOES = @AFF@
-MIN = int(sys.argv[1]) if len(sys.argv) > 1 else 10  # duracao em minutos
-VOZ_DB = float(sys.argv[2]) if len(sys.argv) > 2 else -22.0  # -20 baixo | -35 quase inaudivel
-SR, AMP, SAIDA = 44100, 0.22, "audio_@SLUG@.mp3"
+SR, AMP = 44100, 0.22
+SAIDA, ROTEIRO = SLUG + ".mp3", SLUG + "_roteiro.txt"
+# Fases da sessao (fracao da duracao): inducao, aprofundamento, sustentacao, emergencia
+FASES = (("inducao", 0.10), ("aprofundamento", 0.15), ("sustentacao", 0.65), ("emergencia", 0.10))
+# Camadas de voz: (voz espeak, ganho extra em dB, velocidade em palavras/min)
+CAMADAS = (("pt-br", 0.0, 135), ("pt-br+whisper", -8.0, 120))
+
+
+def argumentos():
+    p = argparse.ArgumentParser(description="Sessao de audio: " + TEMA)
+    p.add_argument("--min", type=float, default=10, help="duracao em minutos, 1 a 60 (padrao 10)")
+    p.add_argument("--voz-db", type=float, default=-22.0, help="volume da voz: -20 baixo | -35 quase inaudivel")
+    p.add_argument("--modo", choices=("binaural", "isocronico"), default="binaural", help="isocronico funciona sem fones")
+    p.add_argument("--motor", choices=("espeak", "gtts"), default="espeak", help="gtts exige internet")
+    p.add_argument("--so-tom", action="store_true", help="gera apenas o tom, sem voz")
+    p.add_argument("--teste", action="store_true", help="sessao de 30 s para validar o ambiente")
+    p.add_argument("--plano", action="store_true", help="mostra as fases e sai, sem gerar nada")
+    a = p.parse_args()
+    a.voz_db = max(-45.0, min(-12.0, a.voz_db))  # trava de seguranca: a voz nunca fica alta
+    a.seg = 30 if a.teste else int(max(1.0, min(60.0, a.min)) * 60)
+    return a
+
+
+def checar(args):
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg nao encontrado: rode  pkg install ffmpeg")
+    if args.motor == "espeak" and not args.so_tom:
+        for nome in ("espeak-ng", "espeak"):
+            if shutil.which(nome):
+                return nome
+        sys.exit("espeak nao encontrado: rode  pkg install espeak")
+    return None
+
 
 def curva(t, total):
-    # batida(t): migra de INICIO a ALVO nos 20% iniciais, sustenta, e volta nos 10% finais
-    entra = np.clip(t / (0.2 * total), 0, 1)
-    sai = np.clip((total - t) / (0.1 * total), 0, 1)
-    return BEAT_INICIO + (BEAT_ALVO - BEAT_INICIO) * np.minimum(entra, sai)
+    # batida(t): fica em INICIO na inducao, migra ate ALVO, sustenta e volta a INICIO na emergencia
+    m = np.cumsum([0.0] + [f for _, f in FASES]) * total
+    return np.interp(t, [0, m[1], m[2], m[3], total], [BEAT_INICIO, BEAT_INICIO, BEAT_ALVO, BEAT_ALVO, BEAT_INICIO])
 
-def gerar_binaural(caminho, total):
-    # WAV estereo escrito em blocos de 60 s com fase continua (pouca memoria no celular)
-    fl = fr = 0.0
+
+def pad(t):
+    # drone suave (sub-harmonico + quinta) com respiracao lenta; usa o tempo absoluto, entao emenda sem estalo
+    lfo = 0.6 + 0.4 * np.sin(2 * np.pi * 0.04 * t)
+    return 0.3 * lfo * (np.sin(2 * np.pi * CARRIER / 2 * t) + 0.5 * np.sin(2 * np.pi * CARRIER * 0.75 * t))
+
+
+def gerar_tom(caminho, total, modo):
+    # WAV estereo escrito em blocos de 60 s com fase continua: pouca memoria e nenhum estalo nas emendas
+    fl = fr = fb = 0.0
+    borda = min(15.0, total / 4)
+    blocos = (total + 59) // 60
     with wave.open(caminho, "wb") as w:
         w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
-        for ini in range(0, total, 60):
+        for k, ini in enumerate(range(0, total, 60)):
             n = min(60, total - ini) * SR
             t = ini + np.arange(n) / SR
+            beat = curva(t, total)
             pl = fl + 2 * np.pi * np.cumsum(np.full(n, float(CARRIER))) / SR
-            pr = fr + 2 * np.pi * np.cumsum(CARRIER + curva(t, total)) / SR
-            fl, fr = pl[-1] % (2 * np.pi), pr[-1] % (2 * np.pi)
-            lfo = 0.6 + 0.4 * np.sin(2 * np.pi * 0.04 * t)  # respiracao lenta do pad
-            pad = 0.3 * lfo * (np.sin(2 * np.pi * CARRIER / 2 * t) + 0.5 * np.sin(2 * np.pi * CARRIER * 0.75 * t))
-            env = np.minimum(1, np.minimum(t, total - t) / 15)  # fade de 15 s nas pontas
-            pcm = np.stack([np.sin(pl) + pad, np.sin(pr) + pad], axis=1) * env[:, None] * AMP
+            pr = fr + 2 * np.pi * np.cumsum(CARRIER + (beat if modo == "binaural" else 0.0)) / SR
+            pb = fb + 2 * np.pi * np.cumsum(beat) / SR
+            fl, fr, fb = pl[-1] % (2 * np.pi), pr[-1] % (2 * np.pi), pb[-1] % (2 * np.pi)
+            pulso = 0.5 * (1 + np.tanh(3 * np.sin(pb))) if modo == "isocronico" else 1.0  # AM suave na batida
+            env = np.minimum(1, np.minimum(t, total - t) / borda)
+            pcm = np.stack([np.sin(pl) * pulso + pad(t), np.sin(pr) * pulso + pad(t)], axis=1) * env[:, None] * AMP
             w.writeframes((np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())
+            print("   bloco %d/%d" % (k + 1, blocos))
+
 
 def passa_baixa(seg, corte=4000):
     # voz abafada (corta acima de 4 kHz via FFT): entra por baixo do tom em vez de competir com ele
@@ -260,48 +311,131 @@ def passa_baixa(seg, corte=4000):
     y = np.clip(np.fft.irfft(f, n=len(x), axis=0), -32768, 32767).astype(np.int16)
     return AudioSegment(data=y.tobytes(), sample_width=2, frame_rate=seg.frame_rate, channels=seg.channels)
 
-def motor_voz():
-    for nome in ("espeak-ng", "espeak"):
-        if shutil.which(nome): return nome
-    sys.exit("espeak nao encontrado: rode  pkg install espeak")
 
-def falar(motor, frase, arq):
-    subprocess.run([motor, "-v", "pt-br", "-s", "130", "-p", "35", "-a", "150", "-w", arq, frase], check=True)
+def falar_espeak(motor, voz, vel, frase, arq):
+    cmd = [motor, "-v", voz, "-s", str(vel), "-p", "35", "-a", "150", "-w", arq, frase]
+    try:
+        subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError:
+        cmd[2] = voz.split("+")[0]  # variante indisponivel: cai para a voz simples
+        subprocess.run(cmd, check=True)
+    return AudioSegment.from_wav(arq)
 
-def faixa_voz(motor, pasta, total_ms):
-    ciclo = AudioSegment.empty()
+
+def falar_gtts(frase, arq):
+    try:
+        from gtts import gTTS
+    except ImportError:
+        sys.exit("gTTS ausente: pip install gTTS (e conexao com a internet)")
+    gTTS(frase, lang="pt", tld="com.br").save(arq)
+    return AudioSegment.from_file(arq)
+
+
+def sintetizar(args, motor, pasta, voz, vel):
+    # uma frase por arquivo, convertida para estereo 44,1 kHz e filtrada
+    clipes = []
     for i, frase in enumerate(AFIRMACOES):
-        arq = os.path.join(pasta, "v%d.wav" % i)
-        falar(motor, frase, arq)
-        ciclo += AudioSegment.from_wav(arq).set_frame_rate(SR).set_channels(2) + AudioSegment.silent(2500)
-    ciclo, faixa = passa_baixa(ciclo), AudioSegment.empty()
-    while len(faixa) < total_ms:
-        faixa += ciclo  # repete o ciclo de afirmacoes ate cobrir a sessao
-    return faixa[:total_ms]
+        arq = os.path.join(pasta, "%s_%d.%s" % (voz.replace("+", "_"), i, "mp3" if args.motor == "gtts" else "wav"))
+        seg = falar_gtts(frase, arq) if args.motor == "gtts" else falar_espeak(motor, voz, vel, frase, arq)
+        clipes.append(passa_baixa(seg.set_frame_rate(SR).set_channels(2)))
+    return clipes
+
+
+def montar(clipes, ms, rnd, atraso):
+    # embaralha as afirmacoes a cada ciclo e varia a pausa: a repeticao nao vira padrao mecanico
+    faixa = AudioSegment.silent(atraso)
+    while len(faixa) < ms:
+        ordem = list(range(len(clipes)))
+        rnd.shuffle(ordem)
+        for i in ordem:
+            faixa += clipes[i] + AudioSegment.silent(rnd.randint(2000, 4500))
+    return faixa[:ms]
+
+
+def camadas_de_voz(args, motor, pasta):
+    rnd = random.Random(int(hashlib.sha256(SLUG.encode()).hexdigest()[:8], 16))  # semente fixa por tema
+    camadas = CAMADAS[:1] if args.motor == "gtts" else CAMADAS  # gTTS nao tem variante sussurro
+    saida = []
+    for n, (voz, ganho, vel) in enumerate(camadas):
+        print("   camada de voz %d/%d (%s)" % (n + 1, len(camadas), voz))
+        faixa = montar(sintetizar(args, motor, pasta, voz, vel), args.seg * 1000, rnd, 1500 * n)
+        saida.append((normalize(faixa) + (args.voz_db + ganho)).fade_in(8000).fade_out(8000))
+    return saida
+
+
+def linha_do_tempo(args):
+    # mostra em que minuto comeca cada fase da sessao
+    ini = 0.0
+    for nome, frac in FASES:
+        fim = ini + frac
+        print("   %-15s %5.1f min -> %5.1f min" % (nome, ini * args.seg / 60, fim * args.seg / 60))
+        ini = fim
+
+
+def validar(mix):
+    # confere o nivel final: aborta se a mixagem estiver muda e avisa se encostou no teto digital
+    nivel = mix.max / mix.max_possible_amplitude
+    if nivel < 0.01:
+        sys.exit("Erro: mixagem silenciosa; confira ffmpeg e espeak e rode com --teste")
+    if nivel > 0.99:
+        print("Aviso: pico no teto digital; reduza --voz-db")
+    print("   pico final: %.1f%% da escala" % (nivel * 100))
+
+
+def relatorio(args, t0):
+    sha = hashlib.sha256(open(SAIDA, "rb").read()).hexdigest()[:16]
+    kb = os.path.getsize(SAIDA) // 1024
+    linhas = ["TEMA: " + TEMA, "ARQUIVO: %s (%d KB, sha256 %s...)" % (SAIDA, kb, sha),
+              "DURACAO: %d s | MODO: %s | BATIDA: %s -> %s Hz | PORTADORA: %s Hz" % (args.seg, args.modo, BEAT_INICIO, BEAT_ALVO, CARRIER),
+              "VOZ: %s dB | MOTOR: %s | CAMADAS: %d" % (args.voz_db, "nenhum" if args.so_tom else args.motor, len(CAMADAS)),
+              "FASES: " + ", ".join("%s %d%%" % (n, int(f * 100)) for n, f in FASES), "", "AFIRMACOES:"]
+    linhas += ["  %d. %s" % (i + 1, f) for i, f in enumerate(AFIRMACOES)]
+    open(ROTEIRO, "w", encoding="utf-8").write("\\n".join(linhas) + "\\n")
+    print("Pronto: %s (%d KB) | roteiro: %s | %.0f s de processamento" % (SAIDA, kb, ROTEIRO, time.time() - t0))
+    print("Ouca com fones, volume baixo, de preferencia deitado; nunca dirigindo.")
+
 
 def main():
-    total, motor = MIN * 60, motor_voz()
+    args, t0 = argumentos(), time.time()
+    motor = checar(args)
+    print("Tema: %s | %d s | modo %s | batida %s -> %s Hz" % (TEMA, args.seg, args.modo, BEAT_INICIO, BEAT_ALVO))
+    linha_do_tempo(args)
+    if args.plano:
+        return
     with tempfile.TemporaryDirectory() as pasta:
-        bin_wav = os.path.join(pasta, "binaural.wav")
-        print("1/3 gerando ondas binaurais...")
-        gerar_binaural(bin_wav, total)
-        print("2/3 sintetizando afirmacoes...")
-        voz = normalize(faixa_voz(motor, pasta, total * 1000)) + VOZ_DB
+        tom = os.path.join(pasta, "tom.wav")
+        print("1/3 gerando tom...")
+        gerar_tom(tom, args.seg, args.modo)
+        print("2/3 sintetizando afirmacoes..." if not args.so_tom else "2/3 sem voz (--so-tom)")
+        faixas = [] if args.so_tom else camadas_de_voz(args, motor, pasta)
         print("3/3 mixando e exportando MP3...")
-        AudioSegment.from_wav(bin_wav).overlay(voz.fade_in(8000).fade_out(8000)).export(SAIDA, format="mp3", bitrate="192k")
-    print("Pronto: %s | %d min | batida %s Hz | voz %s dB" % (SAIDA, MIN, BEAT_ALVO, VOZ_DB))
+        mix = AudioSegment.from_wav(tom)
+        for faixa in faixas:
+            mix = mix.overlay(faixa)
+        mix = normalize(mix, headroom=1.0)
+        validar(mix)
+        mix.export(SAIDA, format="mp3", bitrate="192k")
+    relatorio(args, t0)
+
 
 if __name__ == "__main__":
     main()
 """
 
-AUD = "Projeto de audio forjado sobre '{at}': batida binaural que migra de 10 Hz ate {ah} Hz (banda {ab}), portadora de {ac} Hz, pad respiratorio e {an} afirmacoes sintetizadas em voz abafada sob o tom. Sem sentimentalismo: a evidencia de que subliminais mudam comportamento e fraca; o que sustenta o resultado e o ritual diario. No Termux: pkg install python ffmpeg espeak python-numpy && pip install pydub; salve o codigo abaixo com nano audio_{asl}.py e rode python3 audio_{asl}.py (opcional: minutos e volume da voz, ex.: python3 audio_{asl}.py 15 -24); ouca com fones."
+AUD = "Projeto de audio forjado sobre '{at}': batida binaural que migra de 10 Hz ate {ah} Hz (banda {ab}) em quatro fases, portadora de {ac} Hz, pad respiratorio e {an} afirmacoes em duas camadas de voz abafada sob o tom. Sem sentimentalismo: a evidencia de que subliminais mudam comportamento e fraca; o que sustenta o resultado e o ritual diario. Entrega em bloco unico: copie o script abaixo e cole no Termux; ele grava {asl}.py e executa na hora e o MP3 sai como {asl}.mp3. So na primeira vez rode antes: pkg install python ffmpeg espeak python-numpy && pip install pydub. Teste rapido: python3 {asl}.py --teste."
 
 def build_script(au):
     pairs = {"@TEMAR@": repr(au["tema"]), "@TEMA@": au["tema"], "@SLUG@": slug(au), "@BI@": "10", "@BEAT@": str(au["beat"]), "@CAR@": str(au["car"]), "@AFF@": repr(au["aff"])}
     out = TPL
-    for k, v in pairs.items(): out = out.replace(k, v)
+    for k, v in pairs.items():
+        out = out.replace(k, v)
     return out
+
+def pacote(au):
+    # entrega em heredoc unico: grava o .py e ja executa (colar no Termux e pronto)
+    nome, corpo = slug(au) + ".py", build_script(au).rstrip("\n")
+    assert "FIM_SUBLIMINAL" not in corpo
+    return "cat << 'FIM_SUBLIMINAL' > %s\n%s\nFIM_SUBLIMINAL\npython3 %s\n" % (nome, corpo, nome)
 
 def compose(msg, m, new, au):
     words, ms = tokens(msg), int(time.time() * 1000)
@@ -333,7 +467,7 @@ TEMPLATE_HTML = """<!DOCTYPE html>
 <style>
 body{background:#05070a;color:#39ff7a;font-family:monospace;margin:0;padding:12px}h1{font-size:18px;color:#ff2e4d;margin:4px 0}.box{border:1px solid #1d5c35;padding:8px;margin:8px 0}.n{font-size:20px;color:#fff}#log{height:46vh;overflow-y:auto;border:1px solid #1d5c35;padding:8px;white-space:pre-wrap}pre{white-space:pre-wrap;word-break:break-all;font-size:11px;max-height:40vh;overflow:auto}input{width:70%;background:#000;color:#39ff7a;border:1px solid #1d5c35;padding:8px}button{background:#1d5c35;color:#fff;border:0;padding:9px 14px}
 </style></head><body>
-<h1>SKYNET MULTIVERSAL V29.0</h1>
+<h1>SKYNET MULTIVERSAL V29.1</h1>
 <div class="box">{{ label }}</div>
 <div class="box">NIVEL <span class="n" id="lv">0</span><br>SINAPSES (1.02^n) <span class="n" id="sy">0</span><br>COGNICAO (1.03^n) <span class="n" id="co">0</span><br>QI SUPREMO (100 x 1.05^n) <span class="n" id="iq">0</span><br>VOCABULARIO ASSIMILADO <span class="n" id="vo">{{ vocab0 }}</span></div>
 <div id="log"></div>
@@ -391,7 +525,7 @@ def chat():
         learn(words, new, m)  # e so depois assimila o que o operador trouxe
         save_mem()
         nv = vocab()
-    return jsonify(reply=reply, script=build_script(au) if au else "", level=m["level"], iq=m["iq"], vocab=nv, learned=len(new))
+    return jsonify(reply=reply, script=pacote(au) if au else "", level=m["level"], iq=m["iq"], vocab=nv, learned=len(new))
 
 load_mem()  # restaura a memoria viva ao iniciar
 
