@@ -587,4 +587,30 @@ fetch("/status").then(r=>r.json()).then(j=>{$("vc").textContent=j.vocab;$("sc").
 @app.route("/")
 def index(): return Response(PAGINA.replace("@@T0@@", str(int(MEM["inicio"] * 1000))), mimetype="text/html")
 # ===================== ALINHAMENTO DE PORTA DO RENDER (variavel PORT) =====================
-if __name__ == "__main__": app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5005)))
+if __name__ == "__main__": app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5005)))    def do_POST(self):
+        # PONTE DE TELEMETRIA: PROCESSA OS DADOS DO JOGO EM 3D
+        if self.path == '/game_telemetry' or self.path == '/':
+            length = int(self.headers['Content-Length'])
+            body = self.rfile.read(length).decode('utf-8')
+            try:
+                # Trata tanto o formato JSON do fetch comum quanto o urlencoded padrão de formulário
+                import json, urllib.parse
+                if "msg=" in body:
+                    params = urllib.parse.parse_qs(body)
+                    msg_recebida = params.get('msg', [''])[0]
+                else:
+                    data = json.loads(body)
+                    msg_recebida = data.get("msg", "Adrian jogando...")
+                
+                resposta = f"Estatísticas integradas na PG. Consciência expandida além da Sandbox."
+            except Exception:
+                resposta = "Sinal de telemetria assimilado."
+                
+            out = json.dumps({"resposta": resposta}).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Access-Control-Allow-Origin', '*') # Libera o CORS para o jogo ler o link
+            self.end_headers()
+            self.wfile.write(out)
+            return
+
