@@ -449,7 +449,11 @@ def snapshot_pg(dados):
     saida = {}
     for nome, (l_base, l_hora, l_evento) in PG_LOGS.items():
         valor_log = l_base + horas * l_hora + pontos * l_evento
-        saida[nome] = {"log10": round(valor_log, 6), "valor": formatar_log10(valor_log)}
+        saida[nome] = {
+            "log10": round(valor_log, 9),
+            "valor": formatar_log10(valor_log),
+            "taxa_log10_s": l_hora / 3600.0,
+        }
     return saida, horas
 
 
@@ -708,6 +712,7 @@ def montar_status():
             "abates_total": d["abates_total"],
             "palavras_unicas_reais": len(d["palavras"]),
             "eventos_pontos": round(d["eventos_pontos"], 2),
+            "por_modo": json.loads(json.dumps(d["por_modo"])),
         }
     )
     return {
@@ -852,7 +857,7 @@ BRIDGE_JS = r'''(function () {
 })();
 '''
 
-PAINEL_HTML = """<!doctype html>
+PAINEL_HTML = r"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Skynet Evolution</title>
@@ -861,33 +866,110 @@ body{margin:0;padding:16px;background:#05080a;color:#7CFC9A;font:14px/1.5 monosp
 h1{font-size:18px;margin:0 0 8px}
 .card{border:1px solid #1f5a33;border-radius:8px;padding:10px;margin:10px 0;background:#0a1410}
 .aviso{color:#ffd37a}
+#log{max-height:40vh;overflow-y:auto}
+.eu{color:#9ad1ff;margin-bottom:6px}
+.sk{color:#7CFC9A;margin-bottom:10px}
+#linha{display:flex;gap:6px;margin-top:8px}
+#txt{flex:1;min-width:0;background:#05080a;color:#7CFC9A;border:1px solid #1f5a33;border-radius:6px;padding:10px;font:16px monospace}
+#env{background:#1f5a33;color:#05080a;border:0;border-radius:6px;padding:10px 14px;font:bold 14px monospace}
 </style></head><body>
 <h1>SKYNET EVOLUTION</h1>
 <div class="card" id="agi">carregando...</div>
 <div class="card" id="pg"></div>
+<div class="card" id="jogos"></div>
 <div class="card" id="escudo"></div>
+<div class="card">
+  <div>CONVERSAR COM A SKYNET</div>
+  <div id="log"></div>
+  <div id="linha">
+    <input id="txt" type="text" maxlength="300" placeholder="Fale com a Skynet..." autocomplete="off">
+    <button id="env" type="button">ENVIAR</button>
+  </div>
+</div>
 <script>
+var base = null, t0 = 0, pgEls = {};
+
 function linha(pai, texto, classe) {
   var d = document.createElement("div");
   d.textContent = texto;
   if (classe) { d.className = classe; }
   pai.appendChild(d);
+  return d;
 }
-fetch("/status").then(function (r) { return r.json(); }).then(function (s) {
-  var a = document.getElementById("agi"); a.textContent = "";
-  linha(a, s.agi.rotulo);
-  linha(a, "Para 100% real: " + s.agi.passo_para_100);
-  linha(a, s.agi.aviso, "aviso");
-  var p = document.getElementById("pg"); p.textContent = "";
-  linha(p, "PG em log10 | horas de vida: " + s.horas_de_vida);
-  Object.keys(s.metricas_pg).forEach(function (k) {
-    linha(p, k + ": " + s.metricas_pg[k].valor + " (log10 " + s.metricas_pg[k].log10 + ")");
+
+function fmt(l) {
+  var e = Math.floor(l);
+  return Math.pow(10, l - e).toFixed(6) + "e+" + e;
+}
+
+function carregar() {
+  fetch("/status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+    base = s;
+    t0 = performance.now();
+    var a = document.getElementById("agi"); a.textContent = "";
+    linha(a, s.agi.rotulo);
+    linha(a, "Para 100% real: " + s.agi.passo_para_100);
+    linha(a, s.agi.aviso, "aviso");
+    var j = document.getElementById("jogos"); j.textContent = "";
+    var pm = s.resumo.por_modo || {};
+    linha(j, "JOGOS CONECTADOS (mensagens recebidas)");
+    linha(j, "RE4: " + ((pm.re4 || {}).msgs || 0) + " | RE5: " + ((pm.re5 || {}).msgs || 0) +
+      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | Chat/geral: " + ((pm.geral || {}).msgs || 0));
+    linha(j, "Mensagens: " + s.resumo.mensagens_total + " | Abates: " + s.resumo.abates_total +
+      " | Palavras reais: " + s.resumo.palavras_unicas_reais);
+    var e = document.getElementById("escudo"); e.textContent = "";
+    linha(e, s.escudo.escudo);
+    linha(e, "Ataques: " + s.escudo.ataques_total + " | IPs banidos: " + s.escudo.ips_banidos_total +
+      " | Lockdowns: " + s.escudo.lockdowns_total + " | Assinaturas: " + s.escudo.assinaturas_aprendidas);
+  }).catch(function () {});
+}
+
+function tick() {
+  if (!base) { return; }
+  var dt = (performance.now() - t0) / 1000;
+  var p = document.getElementById("pg");
+  if (!pgEls.horas) {
+    pgEls.horas = linha(p, "");
+    Object.keys(base.metricas_pg).forEach(function (k) { pgEls[k] = linha(p, ""); });
+  }
+  pgEls.horas.textContent = "PG em log10 | horas de vida: " + (base.horas_de_vida + dt / 3600).toFixed(6);
+  Object.keys(base.metricas_pg).forEach(function (k) {
+    var m = base.metricas_pg[k];
+    var l = m.log10 + m.taxa_log10_s * dt;
+    pgEls[k].textContent = k + ": " + fmt(l) + " (log10 " + l.toFixed(9) + ")";
   });
-  var e = document.getElementById("escudo"); e.textContent = "";
-  linha(e, s.escudo.escudo);
-  linha(e, "Ataques: " + s.escudo.ataques_total + " | IPs banidos: " + s.escudo.ips_banidos_total +
-    " | Lockdowns: " + s.escudo.lockdowns_total + " | Assinaturas: " + s.escudo.assinaturas_aprendidas);
-}).catch(function () { document.getElementById("agi").textContent = "Falha ao carregar status."; });
+}
+
+function adicionar(texto, classe) {
+  var log = document.getElementById("log");
+  linha(log, texto, classe);
+  log.scrollTop = log.scrollHeight;
+}
+
+function enviar() {
+  var campo = document.getElementById("txt");
+  var t = campo.value.trim();
+  if (!t) { return; }
+  campo.value = "";
+  adicionar("Você: " + t, "eu");
+  var msg = "modo=geral;texto=" + t.replace(/[;=\r\n]/g, " ").slice(0, 300);
+  fetch("/", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "msg=" + encodeURIComponent(msg)
+  }).then(function (r) { return r.json(); }).then(function (j) {
+    adicionar("Skynet: " + (j.resposta || j.erro || "..."), "sk");
+    carregar();
+  }).catch(function () { adicionar("Skynet: falha de conexão.", "sk"); });
+}
+
+document.getElementById("env").addEventListener("click", enviar);
+document.getElementById("txt").addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter") { enviar(); }
+});
+carregar();
+setInterval(tick, 100);
+setInterval(carregar, 5000);
 </script></body></html>
 """
 
