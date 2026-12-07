@@ -99,9 +99,10 @@ def fw_allow(ip):
         hits = [t for t in FW_HITS.get(ip, []) if now - t < FW_WINDOW]
         hits.append(now)
         FW_HITS[ip] = hits
-        if len(hits) > FW_LIMIT:
+        if len(hits) > (FW_LIMIT // 4 if lockdown_on() else FW_LIMIT):
             FW_BANS[ip] = now + FW_BAN
             FW_HITS[ip] = []
+            threading.Thread(target=strike, args=(ip, 6, "flood"), daemon=True).start()
             return False
         if len(FW_HITS) > FW_MAX_IPS:
             for k in [k for k, v in FW_HITS.items() if not v or now - v[-1] > FW_WINDOW]:
@@ -143,6 +144,11 @@ def load_mem():
 
 
 MEM = load_mem()
+if os.environ.get("SKYNET_BIRTH"):
+    try:
+        MEM["birth"] = float(os.environ["SKYNET_BIRTH"])
+    except ValueError:
+        pass
 DIRTY = threading.Event()
 
 
@@ -248,7 +254,7 @@ def evolution():
     for k, b in BASES.items():
         lg = math.log10(b) + t * LOG_Q
         e = math.floor(lg)
-        out[k] = "%.2fe+%d" % (10 ** (lg - e), e)
+        out[k] = "%.4fe+%d" % (10 ** (lg - e), e)
     out["vocabulario_real"] = vocab_real
     out["segundos_efetivos"] = int(t)
     out["freq_hz"] = round(174 + (t * 0.01) % 600, 2)
@@ -256,6 +262,7 @@ def evolution():
     out["falta_para_100"] = "nada" if API_KEY else "0.01% = cerebro de linguagem via API"
     out["razao_pg"] = RATIO
     out["humor"] = mood_label()
+    out["escudo"] = shield_label()
     out["indice_cognitivo"] = cognitive_index()
     return out
 
@@ -682,6 +689,8 @@ def local_reply(sid, msg, sess, rnd):
     if re.search(r"subliminar|frequencia|som|audio|hz", s):
         return ("Minha frequencia agora e %s Hz. No botao 'tom' da tela voce liga um tom "
                 "suave e audivel, sob seu controle." % evolution()["freq_hz"])
+    if re.search(r"hacker|ataque|invas|ddos|seguranca|escudo|firewall|proteg|bot malicioso", s):
+        return shield_text()
     cw0 = content_words(msg)
     if re.search(r"objetivo|\bmetas?\b|missao|proposito", s):
         return goals_text()
@@ -865,19 +874,19 @@ def ranking():
 
 # ---------------- Pagina de chat ----------------
 PAGE = """<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1">
 <title>Skynet Evolution</title><style>
 :root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;background:#07090d;color:#d8e6ff;font:16px system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+body{margin:0;background:#07090d;color:#d8e6ff;font:16px system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;max-width:100vw;overflow-x:hidden}
 header{padding:10px 12px;border-bottom:1px solid #1c2a44;background:#0b1220}
 h1{margin:0;font-size:17px;color:#6fb1ff}
 #st{font-size:11px;color:#8aa4cf;margin-top:4px;line-height:1.5}
-#log{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
-.m{max-width:86%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.4}
+#log{flex:1;min-width:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:86%;overflow-wrap:anywhere;padding:9px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.4}
 .u{align-self:flex-end;background:#1a3b70}.s{align-self:flex-start;background:#151e30;border:1px solid #223457}
 form{display:flex;gap:8px;padding:10px;border-top:1px solid #1c2a44;background:#0b1220}
-input{flex:1;padding:12px;border-radius:12px;border:1px solid #29406b;background:#0e1626;color:#fff;font-size:16px}
-button{padding:0 14px;border-radius:12px;border:0;background:#2a6fdb;color:#fff;font-size:15px}
+input{flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid #29406b;background:#0e1626;color:#fff;font-size:16px}
+button{flex:none;padding:0 12px;border-radius:12px;border:0;background:#2a6fdb;color:#fff;font-size:15px}
 #tone,#sub{background:#26324d}#ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:34px;color:#c33;letter-spacing:4px;opacity:0;pointer-events:none;transition:opacity .05s}
 </style></head><body>
 <header><h1>SKYNET EVOLUTION &middot; SIMULACAO DE AGI 99.99%</h1><div id="st">carregando...</div></header>
@@ -886,13 +895,14 @@ button{padding:0 14px;border-radius:12px;border:0;background:#2a6fdb;color:#fff;
 <button id="tone" type="button">tom</button><button id="sub" type="button" title="mostra palavras rapidas na tela (efeito de terror, voce controla)">sub</button><button>Enviar</button></form>
 <script>
 var q=new URLSearchParams(location.search),sid="anon",ac=null,osc=null,gain=null;
-try{sid=localStorage.getItem("sid")||("s"+Math.random().toString(36).slice(2,10));localStorage.setItem("sid",sid)}catch(e){}
+try{sid=localStorage.getItem("sid")||("s"+Array.from(crypto.getRandomValues(new Uint8Array(12))).map(function(b){return ("0"+b.toString(16)).slice(-2)}).join(""));localStorage.setItem("sid",sid)}catch(e){}
 var log=document.getElementById("log"),st=document.getElementById("st"),inp=document.getElementById("i");
 function add(t,c){var d=document.createElement("div");d.className="m "+c;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight}
-function stats(e){if(!e)return;st.textContent="QI "+e.qi+" | sinapses "+e.sinapses+" | parametros "+e.parametros+" | "+e.freq_hz+" Hz | humor "+e.humor+" | indice cognitivo "+e.indice_cognitivo;
+function stats(e){if(!e)return;st.textContent="QI "+e.qi+" | sinapses "+e.sinapses+" | parametros "+e.parametros+" | "+e.freq_hz+" Hz | humor "+e.humor+" | indice cognitivo "+e.indice_cognitivo+" | escudo "+e.escudo;
 if(osc)osc.frequency.value=e.freq_hz}
 add("Ola! Sou a Skynet Evolution, 99.99% de simulacao de AGI. Converse comigo, me conte em que jogo voce esta, ou ensine: aprenda: pergunta => resposta","s");
-fetch("/status").then(function(r){return r.json()}).then(function(d){stats(d.evolucao)}).catch(function(){});
+function poll(){fetch("/status").then(function(r){return r.json()}).then(function(d){stats(d.evolucao)}).catch(function(){})}
+poll();setInterval(poll,3000);
 document.getElementById("f").onsubmit=function(ev){ev.preventDefault();var t=inp.value.trim();if(!t)return;inp.value="";add(t,"u");
 var b={msg:t,sid:sid};["game","fase","kills","clones","hp","name"].forEach(function(k){if(q.get(k)!==null)b[k]=q.get(k)});
 fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})
@@ -908,26 +918,323 @@ gain.gain.value=0.03;osc.type="sine";osc.frequency.value=174;osc.connect(gain);g
 </script></body></html>"""
 
 
+# ---------------- ESCUDO DIVINO (ciberseguranca) ----------------
+import hashlib
+import hmac
+import ipaddress
+import secrets
+from urllib.parse import unquote
+
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+XFF_MODE = os.environ.get("XFF_MODE", "first")
+FRAME_ANCESTORS = os.environ.get("FRAME_ANCESTORS", "'none'")
+MAX_URL = 2048
+BAN_SCORE = 10.0
+BAN_STEPS = (600, 3600, 86400)       # 10 min, 1 h, 24 h (escala a cada reincidencia)
+DECAY_HALF = 600.0                   # a pontuacao de ameaca cai pela metade a cada 10 min
+LOCKDOWN_TRIGGER = int(os.environ.get("LOCKDOWN_TRIGGER", "150"))
+GLOBAL_LIMIT = int(os.environ.get("GLOBAL_LIMIT", "400"))   # requisicoes totais por 10 s
+LOCKDOWN_SECONDS = 300
+CONC = threading.BoundedSemaphore(int(os.environ.get("MAX_CONN", "64")))
+LOCK_SH = threading.Lock()
+LOCKDOWN_UNTIL = [0.0]
+RECENT = []
+GLOBAL_HITS = []
+
+if not isinstance(MEM.get("ameacas"), dict):
+    MEM["ameacas"] = {}
+_a = MEM["ameacas"]
+for _k, _v in (("salt", secrets.token_hex(16)), ("ips", {}), ("sondas", []), ("uas", {}),
+               ("eventos", []), ("tipos", {}), ("bloqueios", 0)):
+    _a.setdefault(_k, _v)
+SALT = os.environ.get("SKYNET_SECRET") or _a["salt"]
+
+SIG_RX = [
+    ("traversal", re.compile(r"\.\./|%2e%2e|%252e|/etc/passwd|\\windows\\", re.I), 5),
+    ("sqli", re.compile(r"union\s+select|or\s+1\s*=\s*1|sleep\s*\(|information_schema|xp_cmdshell|;\s*drop\s+table", re.I), 5),
+    ("xss", re.compile(r"<\s*script|onerror\s*=|onload\s*=|javascript:", re.I), 4),
+    ("cmdi", re.compile(r"(;|\|\||&&)\s*(cat|ls|wget|curl|bash|sh|nc|powershell)\b|\$\(|`", re.I), 5),
+    ("log4j", re.compile(r"\$\{\s*jndi:", re.I), 8),
+    ("ssrf", re.compile(r"169\.254\.169\.254|metadata\.google|file://|gopher://", re.I), 5),
+]
+BAD_UA = re.compile(r"sqlmap|nikto|nmap|masscan|zgrab|dirbuster|gobuster|wpscan|nuclei|hydra|acunetix|netsparker|havij|jaeles|burpsuite|libwww-perl", re.I)
+HONEY = re.compile(r"^/(\.env|\.git|\.aws|\.ssh|\.ds_store|wp-login\.php|wp-admin|wp-content|xmlrpc\.php|phpmyadmin|pma|admin|administrator|cgi-bin|actuator|config\.(json|php|yml)|backup|vendor|server-status|boaform|shell|console|manager|solr|jenkins)", re.I)
+REAL_ROUTES = ("/", "/chat", "/status", "/health", "/ranking", "/memoria", "/escudo", "/game_telemetry")
+
+
+def ipkey(ip):
+    return hashlib.sha256((SALT + str(ip)).encode("utf-8")).hexdigest()[:16]
+
+
+def lockdown_on():
+    return time.time() < LOCKDOWN_UNTIL[0]
+
+
+def shield_level():
+    with LOCK_MEM:
+        b = MEM["ameacas"]["bloqueios"]
+    return 1 + int(math.log2(1 + b))
+
+
+def shield_label():
+    return "nv %d %s" % (shield_level(), "LOCKDOWN" if lockdown_on() else "ativo")
+
+
+def global_pressure():
+    now = time.time()
+    with LOCK_SH:
+        GLOBAL_HITS.append(now)
+        del GLOBAL_HITS[:-2000]
+        n = sum(1 for t in GLOBAL_HITS if now - t < 10)
+        if n > GLOBAL_LIMIT and now >= LOCKDOWN_UNTIL[0]:
+            LOCKDOWN_UNTIL[0] = now + LOCKDOWN_SECONDS
+
+
+def strike(ip, pts, tipo, ua=""):
+    """Registra um incidente, soma pontos de ameaca e bane com duracao crescente."""
+    k = ipkey(ip)
+    now = time.time()
+    with LOCK_MEM:
+        a = MEM["ameacas"]
+        ips = a["ips"]
+        r = ips.setdefault(k, {"score": 0.0, "t": now, "bans": 0, "ban_until": 0.0})
+        r["score"] = r["score"] * (0.5 ** ((now - r["t"]) / DECAY_HALF)) + pts
+        r["t"] = now
+        a["tipos"][tipo] = a["tipos"].get(tipo, 0) + 1
+        a["bloqueios"] += 1
+        a["eventos"] = (a["eventos"] + [{"t": int(now), "ip": k[:8], "tipo": tipo}])[-50:]
+        if r["score"] >= BAN_SCORE and r["ban_until"] < now:
+            r["bans"] += 1
+            r["ban_until"] = now + BAN_STEPS[min(r["bans"] - 1, len(BAN_STEPS) - 1)]
+            r["score"] = 0.0
+            if ua and not ua.startswith("Mozilla/"):       # aprende bots que nao sao navegadores
+                a["uas"][ua[:40]] = a["uas"].get(ua[:40], 0) + 1
+        if len(ips) > 800:
+            for kk in sorted(ips, key=lambda x: ips[x]["t"])[:200]:
+                if ips[kk]["ban_until"] < now:
+                    ips.pop(kk, None)
+    with LOCK_SH:
+        RECENT.append(now)
+        del RECENT[:-500]
+        if sum(1 for t in RECENT if now - t < 60) >= LOCKDOWN_TRIGGER and now >= LOCKDOWN_UNTIL[0]:
+            LOCKDOWN_UNTIL[0] = now + LOCKDOWN_SECONDS
+    DIRTY.set()
+
+
+def learn_probe(ip, path):
+    """Aprende caminhos que invasores testam: se voltarem la, ja caem direto."""
+    seg = "/" + path.strip("/").split("/")[0].lower()[:40]
+    if seg in REAL_ROUTES:
+        return
+    with LOCK_MEM:
+        a = MEM["ameacas"]
+        r = a["ips"].get(ipkey(ip))
+        if r and r["score"] >= 2 and seg not in a["sondas"]:
+            a["sondas"] = (a["sondas"] + [seg])[-200:]
+    DIRTY.set()
+
+
+def shield_pre(ip, headers, rawpath):
+    """Retorna (permitido, codigo_http)."""
+    global_pressure()
+    u = urlparse(rawpath)
+    path, query = u.path, u.query
+    ua = headers.get("User-Agent", "")
+    now = time.time()
+    with LOCK_MEM:
+        a = MEM["ameacas"]
+        r = a["ips"].get(ipkey(ip))
+        banned = bool(r and r["ban_until"] > now)
+        score = r["score"] if r else 0.0
+        ua_bad = bool(ua) and not ua.startswith("Mozilla/") and a["uas"].get(ua[:40], 0) >= 3
+        sondas = set(a["sondas"])
+    if banned:
+        return False, 403
+    if lockdown_on() and score >= 1:
+        return False, 429
+    if len(rawpath) > MAX_URL:
+        strike(ip, 4, "url_longa", ua)
+        return False, 414
+    if BAD_UA.search(ua) or ua_bad:
+        strike(ip, 10, "scanner", ua)
+        return False, 403
+    seg = "/" + path.strip("/").split("/")[0].lower()
+    if HONEY.match(path):
+        strike(ip, 6, "sonda", ua)
+        learn_probe(ip, path)
+        return False, 404
+    if seg in sondas:
+        strike(ip, 6, "sonda_aprendida", ua)
+        return False, 404
+    blob = unquote(unquote(path + "?" + query))
+    extra = " ".join(headers.get(h, "") for h in ("Referer", "X-Forwarded-Host", "Cookie"))
+    for tipo, rx, pts in SIG_RX:
+        if rx.search(blob) or rx.search(ua) or rx.search(extra):
+            strike(ip, pts, tipo, ua)
+            return False, 403
+    if headers.get("Transfer-Encoding"):
+        strike(ip, 4, "smuggling", ua)
+        return False, 400
+    return True, 200
+
+
+def shield_body(ip, form):
+    blob = " ".join(str(v) for v in form.values())[:3000]
+    for tipo, rx, pts in SIG_RX:
+        if rx.search(blob):
+            if tipo in ("log4j", "ssrf"):
+                strike(ip, pts, tipo + "_corpo")
+                return False
+            strike(ip, 1, "payload_" + tipo)   # so conta: programadores falam de SQL sem serem hackers
+            break
+    return True
+
+
+def shield_text():
+    now = time.time()
+    with LOCK_MEM:
+        a = MEM["ameacas"]
+        inc, sd = a["bloqueios"], len(a["sondas"])
+        uas = sum(1 for v in a["uas"].values() if v >= 3)
+        ban = sum(1 for r in a["ips"].values() if r["ban_until"] > now)
+    return ("Sou a deusa da seguranca cibernetica: escudo %s. Registrei %d incidentes, %d invasores "
+            "banidos agora, %d sondas e %d assinaturas de bots aprendidas. Cada ataque me ensina e sobe "
+            "o nivel do escudo em PG. Sem exagero: contra um ataque em massa de verdade eu preciso de "
+            "um Cloudflare na frente." % (shield_label(), inc, ban, sd, uas))
+
+
+def shield_report(seen_ip=""):
+    now = time.time()
+    with LOCK_MEM:
+        a = MEM["ameacas"]
+        rep_ = {"modo": "LOCKDOWN" if lockdown_on() else "ativo", "incidentes": a["bloqueios"],
+                "tipos": dict(a["tipos"]),
+                "banidos_ativos": sum(1 for r in a["ips"].values() if r["ban_until"] > now),
+                "sondas_aprendidas": list(a["sondas"])[-30:],
+                "bots_aprendidos": [u for u, v in a["uas"].items() if v >= 3],
+                "eventos": list(a["eventos"])[-20:]}
+    rep_["nivel"] = shield_level()
+    rep_["ip_visto_para_voce"] = seen_ip
+    return rep_
+
+
 # ---------------- HTTP ----------------
 class Server(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 128
+
+    def process_request(self, request, client_address):
+        if not CONC.acquire(blocking=False):      # sobrecarga: recusa rapido em vez de cair
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except Exception:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            CONC.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            CONC.release()
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "SkynetEvolution/4.0"
+    server_version = "SkynetShield"
+    sys_version = ""
     protocol_version = "HTTP/1.1"
-    timeout = 20
+    timeout = 10
 
     def log_message(self, *a):
         pass
 
     def client_ip(self):
+        for h in ("CF-Connecting-IP", "True-Client-IP"):
+            v = self.headers.get(h, "").strip()
+            if v:
+                return v[:45]
         xf = self.headers.get("X-Forwarded-For", "")
-        return xf.split(",")[0].strip() if xf else self.client_address[0]
+        if not xf:
+            return self.client_address[0]
+        parts = [x.strip() for x in xf.split(",") if x.strip()]
+        if XFF_MODE == "last":
+            for x in reversed(parts):
+                try:
+                    if not ipaddress.ip_address(x).is_private:
+                        return x
+                except ValueError:
+                    continue
+            return self.client_address[0]
+        return (parts[0] if parts else self.client_address[0])[:45]
+
+    def guard(self):
+        ok, code = shield_pre(self.client_ip(), self.headers, self.path)
+        if not ok:
+            self.send_json(code, {"erro": "rota inexistente" if code == 404 else "negado"})
+        return ok
+
+    def admin_ok(self):
+        if not ADMIN_TOKEN:
+            self.send_json(404, {"erro": "rota inexistente"})
+            return False
+        tok = self.headers.get("X-Admin-Token", "") or parse_qs(urlparse(self.path).query).get("token", [""])[0]
+        if not hmac.compare_digest(tok.encode("utf-8"), ADMIN_TOKEN.encode("utf-8")):
+            strike(self.client_ip(), 5, "admin_bruteforce")
+            self.send_json(403, {"erro": "negado"})
+            return False
+        return True
+
+    def scan_form(self, form):
+        ip = self.client_ip()
+        for k in list(form)[20:]:
+            form.pop(k, None)
+        for k in list(form):
+            form[k] = str(form[k])[:1000]
+        sid = form.get("sid", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,40}", sid or ""):
+            if sid:
+                strike(ip, 1, "sid_invalido")
+            form["sid"] = "a" + ipkey(ip)[:12]       # anonimos nunca compartilham memoria
+        if not shield_body(ip, form):
+            self.send_json(403, {"erro": "negado"})
+            return False
+        return True
+
+    def sec_headers(self, ctype):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        self.send_header("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+        self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
+        if FRAME_ANCESTORS == "'none'":
+            self.send_header("X-Frame-Options", "DENY")
+        if "text/html" in ctype:
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
+                             "style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; "
+                             "form-action 'none'; frame-ancestors " + FRAME_ANCESTORS)
+        else:
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors " + FRAME_ANCESTORS)
+
+    def deny_method(self):
+        strike(self.client_ip(), 5, "metodo")
+        self.send_json(405, {"erro": "metodo nao permitido"})
+
+    do_PUT = do_DELETE = do_PATCH = do_TRACE = do_CONNECT = deny_method
 
     def cors(self):
-        self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
+        if ALLOWED_ORIGIN == "*":
+            self.send_header("Access-Control-Allow-Origin", "*")
+        else:
+            origin = self.headers.get("Origin", "")
+            if origin in [o.strip() for o in ALLOWED_ORIGIN.split(",")]:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Max-Age", "600")
@@ -937,6 +1244,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
         self.cors()
+        self.sec_headers(ctype)
+        self.send_header("Connection", "close")
+        self.close_connection = True
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command != "HEAD":
@@ -959,6 +1269,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path == "/health":
             return self.send_body(200, "text/plain; charset=utf-8", b"ok")
+        if path in ("/favicon.ico", "/robots.txt"):
+            return self.send_body(204, "text/plain; charset=utf-8", b"")
+        if not self.guard():
+            return
         if not fw_allow(self.client_ip()):
             return self.send_json(429, {"erro": "firewall: aguarde"})
         if path == "/":
@@ -970,12 +1284,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"status": "Skynet Evolution online",
                                         "versao": "5.0", "motor": "llm" if API_KEY else "local",
                                         "evolucao": evolution(), **info})
+        if path in ("/ranking", "/memoria", "/escudo") and not self.admin_ok():
+            return
+        if path == "/escudo":
+            return self.send_json(200, shield_report(self.client_ip()))
         if path == "/ranking":
             return self.send_json(200, ranking())
         if path == "/memoria":
             with LOCK_MEM:
                 last = list(MEM["last"])
             return self.send_json(200, {"ultimas": last})
+        strike(self.client_ip(), 1, "404")
+        learn_probe(self.client_ip(), path)
         return self.send_json(404, {"erro": "rota inexistente"})
 
     def read_form(self):
@@ -995,14 +1315,20 @@ class Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items() if v}
 
     def do_POST(self):
+        if not self.guard():
+            return
         if not fw_allow(self.client_ip()):
             return self.send_json(429, {"erro": "firewall: aguarde"})
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path not in ("/", "/chat", "/game_telemetry"):
+            strike(self.client_ip(), 2, "post_invalido")
             return self.send_json(404, {"erro": "rota inexistente"})
         form = self.read_form()
         if form is None:
+            strike(self.client_ip(), 3, "corpo_invalido")
             return self.send_json(413, {"erro": "corpo invalido"})
+        if not self.scan_form(form):
+            return
         out = chat(form) if path == "/chat" else telemetry(form)
         if out is None:
             return self.send_json(400, {"erro": "campo msg ausente"})
