@@ -1476,7 +1476,7 @@ def gerar_subliminal(texto):
         .replace("@@FRASES_JSON@@", json.dumps(frases, ensure_ascii=False, indent=4))
         .replace("@@BASE@@", str(base_hz))
         .replace("@@BEAT@@", str(batida))
-        .replace("@@MIN@@", "10")
+        .replace("@@MIN@@", "60")
         .replace("@@SLUG@@", slug)
         .rstrip("\n")
     )
