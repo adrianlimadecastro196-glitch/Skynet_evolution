@@ -4,7 +4,7 @@
 SKYNET EVOLUTION - servidor central (Python puro, somente biblioteca padrao)
 
 Rotas:
-  GET  /            painel HTML de status
+  GET  /            painel HTML de status + chat
   GET  /status      JSON de status (sem dados sensiveis)
   GET  /health      verificacao de saude (Render)
   GET  /bridge.js   script unico para os jogos (1 linha de <script>)
@@ -13,8 +13,26 @@ Rotas:
 Uso nos jogos (RE4, RE5, Terror):
   <script src="https://SEU-APP.onrender.com/bridge.js" data-modo="re4"></script>
 
+NOVO - Gerador de subliminal / binaural (Termux):
+  No chat do painel (ou msg=modo=geral;texto=...) peca por exemplo:
+    faca um subliminal para ser Ayanokoji Kiyotaka
+    faca um audio subliminal para ter inteligencia analitica fria
+  A resposta e um bloco que COMECA com "cat" e TERMINA com "python3 arquivo.py".
+  Cole o bloco inteiro no Termux (antes: pkg install python espeak).
+
 Execucao: python skynet_server.py   (usa a variavel PORT do Render)
 """
+
+# ---------------------------------------------------------------------------
+# >>> COLE AQUI A SUA CHAVE DA API DA ANTHROPIC (OPCIONAL) <<<
+# Exemplo: ANTHROPIC_API_KEY = "sk-ant-xxxxxxxx"
+# Tambem funciona pela variavel de ambiente ANTHROPIC_API_KEY (recomendado no
+# Render: nunca suba a chave para o GitHub). Sem chave, tudo funciona com a
+# biblioteca interna de personagens e caracteristicas.
+# ---------------------------------------------------------------------------
+ANTHROPIC_API_KEY = ""
+ANTHROPIC_MODELO = "claude-sonnet-5-5"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 
 import hashlib
 import ipaddress
@@ -26,7 +44,10 @@ import re
 import tempfile
 import threading
 import time
-from collections import deque
+import unicodedata
+import urllib.error
+import urllib.request
+from collections import Counter, deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, unquote_plus, urlsplit
@@ -74,7 +95,7 @@ PG_LOGS = {
     for nome, (base, r_hora, r_evento) in PG_METRICAS.items()
 }
 
-MODOS = ("re4", "re5", "terror", "geral")
+MODOS = ("re4", "re5", "terror", "geral", "subliminal")
 LIMITE_PALAVRAS = 2000
 PROTEGIDOS = {"/", "/bridge.js", "/health", "/status"}
 
@@ -604,6 +625,877 @@ def compor_resposta(modo, fase, alvos, abates, qi_texto):
     )
 
 
+# ===========================================================================
+# GERADOR DE SUBLIMINAL / BINAURAL (NOVO)
+# Tudo por regras: biblioteca de caracteristicas + personagens. A resposta e
+# um bloco de shell: comeca com "cat" e termina com "python3 arquivo.py".
+# ===========================================================================
+SUBL_GATILHO_RE = re.compile(r"(subliminal|subliminar|binaural)")
+
+# Temas que continuam BLOQUEADOS (autolesao, suicidio, dano a terceiros...)
+BLOQUEIO_RE = re.compile(
+    r"(suicid|automutil|autolesa|auto\s*les|me\s+matar|me\s+cortar|quero\s+morrer|"
+    r"matar\s+(pessoas|alguem|todos)|machucar\s+(os\s+)?outr|torturar|estupr|"
+    r"pedofil|abuso\s+infantil|anorexi|bulimi)"
+)
+
+SUBL_FILLER = {
+    "um", "uma", "o", "a", "os", "as", "de", "do", "da", "dos", "das", "para",
+    "pra", "ser", "ter", "com", "sobre", "audio", "afirmacoes", "afirmacao",
+    "personagem", "caracteristica", "caracteristicas", "quero", "e", "me",
+    "tornar", "ficar", "como", "igual", "que", "seja", "em", "no", "na",
+    "faca", "gere", "gera", "crie", "cria", "binaural", "subliminal",
+    "subliminar", "frequencia", "frequencias", "por", "favor", "pfv",
+}
+
+
+def sem_acento(texto):
+    n = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in n if not unicodedata.combining(c)).lower()
+
+
+# Cada caracteristica: gatilhos (sem acento), faixa cerebral e afirmacoes.
+# faixas: delta=sono, theta=calma profunda, alpha=relaxado/criativo, beta=foco
+TRACOS = {
+    "analitico": {
+        "gatilhos": ["analit", "logic", "racioc", "inteligen", "aguc", "genio", "mente brilhante"],
+        "faixa": "beta",
+        "frases": [
+            "Eu tenho uma inteligência analítica aguçada.",
+            "Eu enxergo padrões que os outros não percebem.",
+            "Minha mente decompõe qualquer problema em partes claras.",
+            "Eu penso com lógica antes de agir.",
+            "Eu aprendo rápido e conecto ideias com facilidade.",
+            "Minha capacidade de raciocínio cresce todos os dias.",
+        ],
+    },
+    "frieza": {
+        "gatilhos": ["frie", "frio", "imperturb", "impass", "sangue frio", "insensivel"],
+        "faixa": "theta",
+        "frases": [
+            "Eu mantenho a mente fria em qualquer situação.",
+            "Minhas emoções não comandam as minhas decisões.",
+            "Diante de problemas, eu respiro fundo e penso com clareza.",
+            "Eu sou imperturbável sob pressão.",
+            "Eu decido com calma, mesmo quando tudo ao redor está agitado.",
+            "Eu separo o que sinto do que preciso fazer.",
+        ],
+    },
+    "estrategia": {
+        "gatilhos": ["estrateg", "calcul", "planej", "tatic", "xadrez", "previs"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou calculista e sempre penso vários passos à frente.",
+            "Eu planejo cada movimento com precisão.",
+            "Eu antecipo cenários antes que eles aconteçam.",
+            "Eu escolho a melhor jogada com paciência.",
+            "Eu transformo informação em estratégia.",
+            "Eu vejo o tabuleiro inteiro, não apenas a próxima peça.",
+        ],
+    },
+    "foco": {
+        "gatilhos": ["foco", "concentr", "atencao", "focad"],
+        "faixa": "beta",
+        "frases": [
+            "Eu tenho foco total no que estou fazendo.",
+            "Minha concentração é profunda e duradoura.",
+            "Eu ignoro distrações com facilidade.",
+            "Eu termino o que começo.",
+            "Minha atenção obedece à minha vontade.",
+            "Eu entro em estado de foco com rapidez.",
+        ],
+    },
+    "disciplina": {
+        "gatilhos": ["disciplin", "rotina", "constanc", "habito", "metodic"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou disciplinado todos os dias.",
+            "Eu cumpro o que prometo a mim mesmo.",
+            "Minha rotina me deixa mais forte.",
+            "Eu faço o necessário, mesmo sem vontade.",
+            "Constância é a minha marca.",
+            "Eu construo hábitos que me elevam.",
+        ],
+    },
+    "confianca": {
+        "gatilhos": ["confian", "seguranca", "autoconf", "autoestima", "seguro de si"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu confio plenamente em mim mesmo.",
+            "Eu me sinto seguro em qualquer ambiente.",
+            "Minha presença transmite firmeza.",
+            "Eu mereço ocupar o meu espaço.",
+            "Eu acredito na minha capacidade.",
+            "Eu falo e ajo com segurança.",
+        ],
+    },
+    "carisma": {
+        "gatilhos": ["carism", "magnet", "charme", "presenca", "atraente"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu tenho um carisma natural.",
+            "As pessoas se sentem bem ao meu lado.",
+            "Minha presença é marcante.",
+            "Eu me comunico com charme e naturalidade.",
+            "Eu atraio conversas e oportunidades boas.",
+            "Meu olhar e minha voz transmitem confiança.",
+        ],
+    },
+    "observacao": {
+        "gatilhos": ["observ", "percep", "detalh", "atento", "perspicaz"],
+        "faixa": "beta",
+        "frases": [
+            "Eu observo detalhes que passam despercebidos.",
+            "Minha percepção é afiada.",
+            "Eu leio o ambiente com facilidade.",
+            "Eu escuto mais do que falo e aprendo com isso.",
+            "Nada importante escapa do meu olhar.",
+            "Eu noto pequenos sinais e entendo o que significam.",
+        ],
+    },
+    "calma": {
+        "gatilhos": ["calm", "tranquil", "paz", "serenid", "relax"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu estou calmo e em paz.",
+            "Minha respiração acalma a minha mente.",
+            "Eu solto a tensão do meu corpo.",
+            "A serenidade faz parte de mim.",
+            "Eu respondo ao caos com tranquilidade.",
+            "Eu me sinto leve e equilibrado.",
+        ],
+    },
+    "memoria": {
+        "gatilhos": ["memor", "lembr", "estudo", "estudar", "aprend"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu tenho uma memória excelente.",
+            "Eu guardo informações com facilidade.",
+            "Eu aprendo rápido e retenho por muito tempo.",
+            "Eu recordo o que preciso na hora certa.",
+            "Estudar é fácil e prazeroso para mim.",
+            "Minha mente organiza o conhecimento com clareza.",
+        ],
+    },
+    "lideranca": {
+        "gatilhos": ["lider", "comando", "autoridade"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou um líder natural.",
+            "As pessoas confiam nas minhas decisões.",
+            "Eu assumo responsabilidade com firmeza.",
+            "Eu inspiro quem está ao meu redor.",
+            "Eu conduzo situações difíceis com autoridade serena.",
+            "Eu lidero pelo exemplo.",
+        ],
+    },
+    "resiliencia": {
+        "gatilhos": ["resili", "persist", "forca mental", "mentalmente forte", "superacao", "nunca desisto"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou resiliente e me levanto sempre.",
+            "Cada obstáculo me deixa mais forte.",
+            "Eu não desisto diante das dificuldades.",
+            "Minha força mental é inabalável.",
+            "Eu aprendo com cada queda.",
+            "Eu persisto até conseguir.",
+        ],
+    },
+    "criatividade": {
+        "gatilhos": ["criativ", "ideia", "imagin", "inovad"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu sou criativo e cheio de ideias.",
+            "Minha imaginação não tem limites.",
+            "Eu encontro soluções originais.",
+            "Ideias novas surgem com facilidade.",
+            "Eu conecto conceitos de formas inesperadas.",
+            "Minha mente é um laboratório de possibilidades.",
+        ],
+    },
+    "autocontrole": {
+        "gatilhos": ["autocontrol", "controle emocional", "controle", "compostura", "dominio de si"],
+        "faixa": "theta",
+        "frases": [
+            "Eu tenho autocontrole total.",
+            "Eu escolho como reagir a cada situação.",
+            "Eu domino meus impulsos.",
+            "Eu mantenho a compostura sob pressão.",
+            "Eu respiro antes de responder.",
+            "Eu sou dono das minhas ações.",
+        ],
+    },
+    "discricao": {
+        "gatilhos": ["discre", "misterio", "reservad", "low profile", "enigm", "sutil"],
+        "faixa": "theta",
+        "frases": [
+            "Eu sou discreto e reservado.",
+            "Eu não preciso provar nada a ninguém.",
+            "Eu revelo só o que é necessário.",
+            "Minha presença é silenciosa e poderosa.",
+            "Eu observo antes de me expor.",
+            "Eu mantenho minha vida em equilíbrio e longe do ruído.",
+        ],
+    },
+    "independencia": {
+        "gatilhos": ["independ", "autossufic", "solitar", "lobo solitario", "sozinho"],
+        "faixa": "theta",
+        "frases": [
+            "Eu sou independente e autossuficiente.",
+            "Eu me sinto bem na minha própria companhia.",
+            "Eu confio nos meus próprios julgamentos.",
+            "Eu não dependo de aprovação externa.",
+            "Eu construo meu caminho com as minhas mãos.",
+            "Minha paz vem de dentro.",
+        ],
+    },
+    "persuasao": {
+        "gatilhos": ["persuas", "comunica", "oratoria", "eloquen", "convenc", "labia", "falar bem"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu me comunico com clareza e impacto.",
+            "Minhas palavras são convincentes.",
+            "Eu sei exatamente o que dizer e quando dizer.",
+            "Eu escuto com atenção e respondo com precisão.",
+            "Eu falo em público com firmeza.",
+            "Minha voz transmite segurança.",
+        ],
+    },
+    "intuicao": {
+        "gatilhos": ["intuic", "ler pessoas", "leitura de pessoas", "mentalis", "empatia cognitiva", "psicolog"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu leio as pessoas com facilidade.",
+            "Minha intuição é precisa.",
+            "Eu percebo intenções por trás das palavras.",
+            "Eu confio nos meus instintos bem treinados.",
+            "Eu entendo o que as pessoas sentem e precisam.",
+            "Linguagem corporal não tem segredos para mim.",
+        ],
+    },
+    "coragem": {
+        "gatilhos": ["corag", "ousad", "destemid", "sem medo", "audaci", "valente"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou corajoso e enfrento desafios de frente.",
+            "Eu ajo apesar do medo.",
+            "Eu me arrisco com inteligência.",
+            "Eu saio da zona de conforto com firmeza.",
+            "Minha coragem cresce a cada passo.",
+            "Eu encaro o desconhecido com confiança.",
+        ],
+    },
+    "energia": {
+        "gatilhos": ["energia", "motiv", "disposic", "vitalidade", "animad"],
+        "faixa": "beta",
+        "frases": [
+            "Eu tenho muita energia e disposição.",
+            "Eu acordo motivado todos os dias.",
+            "Minha vitalidade aumenta a cada dia.",
+            "Eu transformo vontade em ação.",
+            "Eu me sinto vivo e cheio de força.",
+            "Minha motivação é constante.",
+        ],
+    },
+    "produtividade": {
+        "gatilhos": ["produtiv", "organiz", "eficien", "procrastin"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou altamente produtivo.",
+            "Eu organizo meu tempo com eficiência.",
+            "Eu começo as tarefas sem adiar.",
+            "Eu priorizo o que realmente importa.",
+            "Eu entrego resultados com qualidade.",
+            "Eu uso meu tempo com sabedoria.",
+        ],
+    },
+    "humor": {
+        "gatilhos": ["humor", "descontra", "sarcas", "piada", "engracad"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu tenho um ótimo senso de humor.",
+            "Eu levo a vida com leveza.",
+            "Eu faço as pessoas sorrirem com naturalidade.",
+            "Eu sou espirituoso e rápido nas respostas.",
+            "Eu uso o humor para criar conexão.",
+            "Eu rio de mim mesmo sem perder minha força.",
+        ],
+    },
+    "sabedoria": {
+        "gatilhos": ["sabed", "filosof", "maturid", "sabio"],
+        "faixa": "theta",
+        "frases": [
+            "Eu sou sábio e maduro nas minhas escolhas.",
+            "Eu aprendo com a experiência e com a reflexão.",
+            "Eu enxergo o quadro maior.",
+            "Eu penso antes de falar.",
+            "Eu busco entendimento antes de julgar.",
+            "A sabedoria cresce em mim todos os dias.",
+        ],
+    },
+    "paciencia": {
+        "gatilhos": ["pacien", "esperar", "tolerancia"],
+        "faixa": "theta",
+        "frases": [
+            "Eu sou paciente e sei esperar o momento certo.",
+            "Eu confio no processo.",
+            "Eu não me apresso nas decisões importantes.",
+            "O tempo trabalha a meu favor.",
+            "Eu mantenho a calma enquanto os resultados amadurecem.",
+            "Eu avanço com firmeza e sem pressa.",
+        ],
+    },
+    "ambicao": {
+        "gatilhos": ["ambic", "sucesso", "dinheiro", "riqueza", "prosper", "determin", "conquist"],
+        "faixa": "beta",
+        "frases": [
+            "Eu sou ambicioso e determinado.",
+            "Eu construo o sucesso com trabalho inteligente.",
+            "Eu atraio e crio oportunidades.",
+            "Eu persigo meus objetivos com disciplina.",
+            "Eu mereço prosperar.",
+            "Eu transformo metas em conquistas.",
+        ],
+    },
+    "adaptabilidade": {
+        "gatilhos": ["adapt", "flexib", "camaleao"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu me adapto a qualquer situação.",
+            "Mudanças são oportunidades para mim.",
+            "Eu aprendo rápido em ambientes novos.",
+            "Eu sou flexível e esperto.",
+            "Eu encontro o meu caminho em qualquer cenário.",
+            "Eu me reinvento quando preciso.",
+        ],
+    },
+    "resolucao": {
+        "gatilhos": ["problema", "solucao", "resolv", "dedu", "investig"],
+        "faixa": "beta",
+        "frases": [
+            "Eu resolvo problemas com rapidez e clareza.",
+            "Eu encontro soluções onde outros veem obstáculos.",
+            "Eu investigo até chegar à raiz.",
+            "Eu uso a dedução para chegar à resposta certa.",
+            "Eu mantenho a cabeça fria diante de qualquer desafio.",
+            "Todo problema tem solução e eu a encontro.",
+        ],
+    },
+    "sono": {
+        "gatilhos": ["dormir", "sono", "insonia", "descansar"],
+        "faixa": "delta",
+        "frases": [
+            "Meu corpo relaxa profundamente a cada respiração.",
+            "Eu adormeço com facilidade.",
+            "Meu sono é profundo e reparador.",
+            "Eu solto os pensamentos do dia.",
+            "Eu acordo descansado e disposto.",
+            "Minha mente desacelera e se acalma.",
+        ],
+    },
+    "ansiedade": {
+        "gatilhos": ["ansied", "estresse", "nervos", "preocup"],
+        "faixa": "alpha",
+        "frases": [
+            "Eu me sinto seguro e tranquilo.",
+            "Eu solto as preocupações que não posso controlar.",
+            "Minha mente está leve e calma.",
+            "Eu respiro fundo e relaxo.",
+            "Eu lido bem com a pressão.",
+            "Eu estou em paz com o momento presente.",
+        ],
+    },
+    "fisico": {
+        "gatilhos": ["treino", "fisic", "academia", "musculo", "atlet", "forca"],
+        "faixa": "beta",
+        "frases": [
+            "Eu tenho um corpo forte e saudável.",
+            "Eu amo treinar e evoluir.",
+            "Minha resistência aumenta a cada dia.",
+            "Eu cuido do meu corpo com disciplina.",
+            "Eu me recupero rápido e fico mais forte.",
+            "Eu sou ágil, forte e determinado.",
+        ],
+    },
+    "reflexos": {
+        "gatilhos": ["reflex", "velocid", "agil", "rapid"],
+        "faixa": "beta",
+        "frases": [
+            "Meus reflexos são rápidos e precisos.",
+            "Eu reajo com agilidade.",
+            "Meu corpo e minha mente trabalham em sincronia.",
+            "Eu percebo e decido em frações de segundo.",
+            "Eu me movo com precisão e leveza.",
+            "Minha velocidade de reação aumenta a cada dia.",
+        ],
+    },
+}
+
+# Personagens: nome -> (aliases sem acento, caracteristicas, descricao)
+PERSONAGENS = {
+    "Ayanokoji Kiyotaka": (["ayanokoji", "ayanokouji", "kiyotaka"],
+        ["analitico", "frieza", "discricao", "estrategia", "observacao", "independencia"],
+        "a mente fria, analítica e discreta de Ayanokoji"),
+    "Light Yagami": (["light yagami", "yagami"],
+        ["estrategia", "analitico", "carisma", "persuasao", "ambicao", "autocontrole"],
+        "a mente estratégica e o carisma de Light Yagami"),
+    "L Lawliet": (["l lawliet", "lawliet", "ryuzaki"],
+        ["analitico", "observacao", "intuicao", "foco", "criatividade", "independencia"],
+        "a dedução e a intuição brilhantes de L"),
+    "Dexter Morgan": (["dexter morgan", "dexter"],
+        ["autocontrole", "observacao", "discricao", "disciplina", "calma", "frieza"],
+        "o autocontrole, a observação e a calma metódica de Dexter Morgan"),
+    "Patrick Jane": (["patrick jane"],
+        ["intuicao", "carisma", "observacao", "persuasao", "humor", "memoria"],
+        "a leitura de pessoas e o carisma de Patrick Jane"),
+    "Sherlock Holmes": (["sherlock"],
+        ["observacao", "analitico", "memoria", "foco", "intuicao", "independencia"],
+        "a observação e a dedução de Sherlock Holmes"),
+    "Thomas Shelby": (["thomas shelby", "tommy shelby", "shelby"],
+        ["lideranca", "estrategia", "frieza", "ambicao", "resiliencia", "carisma"],
+        "a liderança fria e a ambição de Thomas Shelby"),
+    "Walter White": (["walter white", "heisenberg"],
+        ["analitico", "ambicao", "estrategia", "resolucao", "confianca"],
+        "a inteligência e a determinação de Walter White"),
+    "Tony Stark": (["tony stark", "homem de ferro", "iron man"],
+        ["analitico", "criatividade", "carisma", "humor", "confianca", "resolucao"],
+        "o gênio criativo e a confiança de Tony Stark"),
+    "Batman": (["batman", "bruce wayne"],
+        ["disciplina", "estrategia", "resiliencia", "foco", "fisico", "analitico"],
+        "a disciplina e a estratégia de Bruce Wayne"),
+    "Itachi Uchiha": (["itachi"],
+        ["calma", "estrategia", "sabedoria", "autocontrole", "discricao", "observacao"],
+        "a calma estratégica e a sabedoria de Itachi"),
+    "Goku": (["goku"],
+        ["energia", "resiliencia", "coragem", "fisico", "disciplina"],
+        "a energia e a determinação de Goku"),
+    "Levi Ackerman": (["levi ackerman", "capitao levi"],
+        ["disciplina", "fisico", "frieza", "reflexos", "coragem", "foco"],
+        "a disciplina e os reflexos do capitão Levi"),
+    "Lelouch": (["lelouch", "lelouch vi britannia"],
+        ["estrategia", "carisma", "lideranca", "persuasao", "analitico", "ambicao"],
+        "o brilhantismo estratégico de Lelouch"),
+    "Johan Liebert": (["johan liebert", "johan"],
+        ["carisma", "calma", "persuasao", "intuicao", "discricao"],
+        "o carisma sereno e a presença de Johan Liebert"),
+    "Satoru Gojo": (["satoru gojo", "gojo"],
+        ["confianca", "carisma", "humor", "reflexos", "calma"],
+        "a confiança e o humor de Gojo"),
+    "Sung Jinwoo": (["sung jinwoo", "jinwoo"],
+        ["disciplina", "resiliencia", "lideranca", "fisico", "frieza"],
+        "a disciplina e a evolução constante de Sung Jinwoo"),
+    "Harvey Specter": (["harvey specter", "harvey"],
+        ["confianca", "persuasao", "carisma", "estrategia", "ambicao"],
+        "a confiança e a persuasão de Harvey Specter"),
+    "Mike Ross": (["mike ross"],
+        ["memoria", "analitico", "foco", "resolucao"],
+        "a memória e o raciocínio rápido de Mike Ross"),
+    "Elliot Alderson": (["elliot alderson", "mr robot", "mr. robot"],
+        ["analitico", "observacao", "independencia", "resolucao", "foco"],
+        "a mente analítica e independente de Elliot"),
+    "Dr. House": (["dr house", "dr. house", "gregory house", "doutor house"],
+        ["analitico", "intuicao", "humor", "resolucao", "independencia"],
+        "o raciocínio diagnóstico e o humor de House"),
+    "Michael Corleone": (["michael corleone", "corleone"],
+        ["calma", "estrategia", "lideranca", "autocontrole", "discricao", "frieza"],
+        "a calma estratégica e a liderança de Michael Corleone"),
+    "Gus Fring": (["gus fring", "gustavo fring"],
+        ["autocontrole", "discricao", "disciplina", "estrategia", "paciencia"],
+        "o autocontrole e a paciência de Gus Fring"),
+    "Tyler Durden": (["tyler durden"],
+        ["confianca", "coragem", "carisma", "independencia"],
+        "a confiança e a independência de Tyler Durden"),
+    "Saul Goodman": (["saul goodman"],
+        ["persuasao", "humor", "adaptabilidade", "criatividade"],
+        "a lábia e a adaptabilidade de Saul Goodman"),
+    "Rengoku": (["rengoku", "kyojuro"],
+        ["coragem", "energia", "lideranca", "confianca"],
+        "a coragem e a energia de Rengoku"),
+    "Naruto Uzumaki": (["naruto"],
+        ["resiliencia", "energia", "coragem", "lideranca", "paciencia"],
+        "a persistência e o coração de Naruto"),
+    "Vegeta": (["vegeta"],
+        ["disciplina", "ambicao", "resiliencia", "fisico", "coragem"],
+        "a disciplina e a ambição de Vegeta"),
+    "Loki": (["loki"],
+        ["criatividade", "persuasao", "carisma", "adaptabilidade", "humor"],
+        "a astúcia e o carisma de Loki"),
+    "Doutor Estranho": (["doutor estranho", "doctor strange"],
+        ["sabedoria", "foco", "resolucao", "estrategia"],
+        "o foco e a sabedoria do Doutor Estranho"),
+    "Spock": (["spock"],
+        ["analitico", "frieza", "autocontrole", "foco"],
+        "a lógica e o autocontrole de Spock"),
+    "Geralt de Rívia": (["geralt"],
+        ["calma", "disciplina", "fisico", "independencia", "reflexos"],
+        "a calma e os reflexos de Geralt"),
+    "John Wick": (["john wick"],
+        ["foco", "disciplina", "resiliencia", "frieza", "fisico"],
+        "o foco e a disciplina de John Wick"),
+    "Hermione Granger": (["hermione"],
+        ["memoria", "analitico", "disciplina", "resolucao", "coragem"],
+        "a inteligência e a dedicação de Hermione"),
+    "Monkey D. Luffy": (["luffy"],
+        ["coragem", "energia", "lideranca", "adaptabilidade", "resiliencia"],
+        "a coragem e a liberdade de Luffy"),
+}
+
+FAIXAS = {
+    "delta": (150, 2.0),
+    "theta": (200, 6.0),
+    "alpha": (200, 10.0),
+    "beta": (220, 15.0),
+}
+
+SUBL_TEMPLATE = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Subliminal binaural gerado pela Skynet Evolution (@@SLUG@@)
+# Requisitos no Termux: pkg install python espeak
+# Sem espeak o script ainda gera a faixa binaural (use fones de ouvido).
+import array
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import wave
+
+NOME = @@NOME_JSON@@
+FRASES = @@FRASES_JSON@@
+BASE_HZ = @@BASE@@
+BATIDA_HZ = @@BEAT@@
+MINUTOS = @@MIN@@
+SAIDA = "subliminal_@@SLUG@@.wav"
+SR = 22050
+VOL_TOM = 0.22
+VOL_VOZ = 0.09
+PAUSA = 3.0
+
+
+def limitar(v):
+    if v > 32767:
+        return 32767
+    if v < -32768:
+        return -32768
+    return int(v)
+
+
+def tabela_tom():
+    n = SR * 2
+    tab = array.array("h")
+    k = 2.0 * math.pi / SR
+    fl = BASE_HZ
+    fr = BASE_HZ + BATIDA_HZ
+    for i in range(n):
+        pad = 0.5 * math.sin(k * (BASE_HZ * 0.5) * i) + 0.25 * math.sin(k * (BASE_HZ * 1.5) * i)
+        env = 0.85 + 0.15 * math.sin(k * 0.5 * i)
+        esq = (0.7 * math.sin(k * fl * i) + 0.3 * pad) * env
+        dir_ = (0.7 * math.sin(k * fr * i) + 0.3 * pad) * env
+        tab.append(limitar(esq * VOL_TOM * 32767))
+        tab.append(limitar(dir_ * VOL_TOM * 32767))
+    return tab
+
+
+def achar_espeak():
+    for nome in ("espeak-ng", "espeak"):
+        caminho = shutil.which(nome)
+        if caminho:
+            return caminho
+    return None
+
+
+def falar(exe, frase, destino):
+    for voz in ("pt-br", "pt"):
+        try:
+            r = subprocess.run(
+                [exe, "-v", voz, "-s", "150", "-w", destino, frase],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+        except Exception:
+            return False
+        if r.returncode == 0 and os.path.exists(destino) and os.path.getsize(destino) > 1000:
+            return True
+    return False
+
+
+def ler_wav(caminho):
+    try:
+        with wave.open(caminho, "rb") as w:
+            canais = w.getnchannels()
+            largura = w.getsampwidth()
+            taxa = w.getframerate()
+            bruto = w.readframes(w.getnframes())
+    except Exception:
+        return None
+    if largura != 2:
+        return None
+    amostras = array.array("h")
+    amostras.frombytes(bruto)
+    if sys.byteorder == "big":
+        amostras.byteswap()
+    if canais == 2:
+        amostras = amostras[::2]
+    if taxa != SR:
+        novo = array.array("h")
+        passo = taxa / float(SR)
+        total = int(len(amostras) / passo)
+        for i in range(total):
+            p = i * passo
+            j = int(p)
+            f = p - j
+            a = amostras[j]
+            b = amostras[j + 1] if j + 1 < len(amostras) else a
+            novo.append(int(a + (b - a) * f))
+        amostras = novo
+    return amostras
+
+
+def aplicar_fade(saida, total, segundos=4):
+    n = int(segundos * SR)
+    n = min(n, total // 2)
+    for i in range(n):
+        g = i / float(n)
+        for c in (0, 1):
+            a = i * 2 + c
+            b = (total - 1 - i) * 2 + c
+            saida[a] = int(saida[a] * g)
+            saida[b] = int(saida[b] * g)
+
+
+def montar():
+    total = int(MINUTOS * 60 * SR)
+    print("Gerando faixa binaural (%.1f Hz de batida)..." % BATIDA_HZ)
+    tab = tabela_tom()
+    reps = (total * 2) // len(tab) + 1
+    saida = tab * reps
+    del saida[total * 2:]
+
+    vozes = []
+    exe = achar_espeak()
+    if exe:
+        print("Sintetizando %d afirmacoes com %s..." % (len(FRASES), os.path.basename(exe)))
+        pasta = tempfile.mkdtemp(prefix="subl_")
+        for i, frase in enumerate(FRASES):
+            destino = os.path.join(pasta, "f%d.wav" % i)
+            if falar(exe, frase, destino):
+                v = ler_wav(destino)
+                if v:
+                    vozes.append(v)
+        shutil.rmtree(pasta, ignore_errors=True)
+    else:
+        print("espeak nao encontrado: rode  pkg install espeak  para incluir a voz.")
+
+    if vozes:
+        print("Misturando afirmacoes em volume subliminar...")
+        pos = int(1.5 * SR)
+        idx = 0
+        limite = total - int(2 * SR)
+        while True:
+            v = vozes[idx % len(vozes)]
+            idx += 1
+            if pos + len(v) >= limite:
+                break
+            for i, s in enumerate(v):
+                a = (pos + i) * 2
+                d = int(s * VOL_VOZ)
+                saida[a] = limitar(saida[a] + d)
+                saida[a + 1] = limitar(saida[a + 1] + d)
+            pos += len(v) + int(PAUSA * SR)
+
+    aplicar_fade(saida, total)
+    if sys.byteorder == "big":
+        saida.byteswap()
+    with wave.open(SAIDA, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(saida.tobytes())
+    with open(SAIDA.replace(".wav", ".txt"), "w", encoding="utf-8") as f:
+        f.write(NOME + "\n\n" + "\n".join(FRASES) + "\n")
+    print("Pronto: %s (%d min). Use fones de ouvido." % (SAIDA, MINUTOS))
+    print("Dica: termux-media-player play %s" % SAIDA)
+
+
+if __name__ == "__main__":
+    montar()
+'''
+
+
+def _extrair_alvo(texto):
+    na = sem_acento(texto)
+    m = SUBL_GATILHO_RE.search(na)
+    if not m:
+        return ""
+    resto = texto[m.end():] if len(na) == len(texto) else na[m.end():]
+    palavras = resto.split()
+    while palavras and sem_acento(palavras[0].strip("\"'.,!?:")) in SUBL_FILLER:
+        palavras.pop(0)
+    alvo = " ".join(palavras).strip(" \"'.,!?:")
+    return alvo[:80]
+
+
+def _slug(texto):
+    s = re.sub(r"[^a-z0-9]+", "_", sem_acento(texto)).strip("_")
+    return (s or "subliminal")[:24]
+
+
+def _resolver_perfil(alvo):
+    chave = sem_acento(alvo)
+    achados = []
+    for nome, (aliases, tracos, descr) in PERSONAGENS.items():
+        for alias in aliases:
+            if re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", chave):
+                achados.append((len(alias), nome, alias))
+    nome_p = descr = None
+    tracos = []
+    resto = chave
+    if achados:
+        achados.sort(reverse=True)
+        _, nome_p, alias = achados[0]
+        tracos = list(PERSONAGENS[nome_p][1])
+        descr = PERSONAGENS[nome_p][2]
+        resto = chave.replace(alias, " ")
+    for tr, info in TRACOS.items():
+        if tr not in tracos and any(g in resto for g in info["gatilhos"]):
+            tracos.append(tr)
+    return nome_p, descr, tracos[:8]
+
+
+def _montar_frases(tracos, nome_p, descr, limite=30):
+    listas = [TRACOS[t]["frases"] for t in tracos if t in TRACOS]
+    frases, vistos, i = [], set(), 0
+    while len(frases) < limite and any(i < len(l) for l in listas):
+        for l in listas:
+            if i < len(l) and l[i] not in vistos and len(frases) < limite:
+                vistos.add(l[i])
+                frases.append(l[i])
+        i += 1
+    if nome_p:
+        frases.insert(0, "Eu incorporo %s na minha vida." % descr)
+        frases.insert(1, "Eu cultivo as qualidades de %s do meu jeito." % nome_p)
+    return frases
+
+
+def _frases_genericas(alvo):
+    base = re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:60] or "o que desejo"
+    return [
+        "Eu desenvolvo %s a cada dia." % base,
+        "Eu cultivo %s com constância." % base,
+        "Cada dia eu fico mais forte em %s." % base,
+        "Eu mereço conquistar %s." % base,
+        "Minha mente e meu corpo apoiam %s." % base,
+        "Eu pratico %s com prazer e disciplina." % base,
+        "Eu evoluo em %s todos os dias." % base,
+        "Eu acredito na minha capacidade de dominar %s." % base,
+    ]
+
+
+def _consultar_claude(alvo):
+    """Usa a API da Anthropic (se houver chave) para alvos fora da biblioteca."""
+    chave = (ANTHROPIC_API_KEY or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
+    if not chave:
+        return None
+    pedido = (
+        "Responda SOMENTE com JSON no formato "
+        '{"descricao": "frase curta", "afirmacoes": ["...", "..."]}. '
+        "Escreva de 14 a 20 afirmações em português do Brasil, na primeira pessoa e no presente, "
+        "positivas, sobre as qualidades de mentalidade e caráter de: " + alvo[:80] + ". "
+        "Sem violência, sem autolesão, sem desprezo por outras pessoas."
+    )
+    corpo = json.dumps(
+        {"model": ANTHROPIC_MODELO, "max_tokens": 1000, "messages": [{"role": "user", "content": pedido}]}
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        ANTHROPIC_URL,
+        data=corpo,
+        headers={
+            "content-type": "application/json",
+            "x-api-key": chave,
+            "anthropic-version": "2023-06-01",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            dados = json.loads(r.read().decode("utf-8"))
+        texto = "".join(b.get("text", "") for b in dados.get("content", []) if b.get("type") == "text")
+        ini, fim = texto.find("{"), texto.rfind("}")
+        obj = json.loads(texto[ini:fim + 1])
+        frases = [str(f).strip() for f in obj.get("afirmacoes", []) if str(f).strip()]
+        frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:24]
+        if len(frases) < 4:
+            return None
+        return str(obj.get("descricao", ""))[:120], frases
+    except (urllib.error.URLError, ValueError, OSError, TimeoutError):
+        return None
+    except Exception:
+        return None
+
+
+def gerar_subliminal(texto):
+    alvo = _extrair_alvo(texto)
+    if not alvo:
+        return {
+            "resposta": "Diga para quem ou para qual característica. Exemplo: faça um subliminal para ser "
+            "Ayanokoji Kiyotaka  |  faça um áudio subliminal para ter inteligência analítica fria.",
+            "meta": {"ok": False},
+        }
+    if BLOQUEIO_RE.search(sem_acento(texto)):
+        return {
+            "resposta": "Esse tema continua BLOQUEADO (autolesão, suicídio, dano a outras pessoas). "
+            "Peça um subliminal de outra característica, como foco, calma ou disciplina.",
+            "meta": {"ok": False, "bloqueado": True},
+        }
+    nome_p, descr, tracos = _resolver_perfil(alvo)
+    fonte = "biblioteca"
+    if tracos:
+        frases = _montar_frases(tracos, nome_p, descr)
+    else:
+        extra = _consultar_claude(alvo)
+        if extra:
+            descr2, frases = extra
+            fonte = "api"
+            nome_p = alvo.title()
+            if descr2:
+                frases.insert(0, "Eu incorporo %s na minha vida." % descr2.rstrip("."))
+        else:
+            frases = _frases_genericas(alvo)
+            fonte = "generico"
+    frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f))]
+    faixas = Counter(TRACOS[t]["faixa"] for t in tracos if t in TRACOS)
+    faixa = faixas.most_common(1)[0][0] if faixas else "alpha"
+    base_hz, batida = FAIXAS[faixa]
+    nome_exibido = nome_p or alvo
+    slug = _slug(nome_exibido)
+    arquivo = "subliminal_%s.py" % slug
+    corpo = (
+        SUBL_TEMPLATE.replace("@@NOME_JSON@@", json.dumps(nome_exibido, ensure_ascii=False))
+        .replace("@@FRASES_JSON@@", json.dumps(frases, ensure_ascii=False, indent=4))
+        .replace("@@BASE@@", str(base_hz))
+        .replace("@@BEAT@@", str(batida))
+        .replace("@@MIN@@", "10")
+        .replace("@@SLUG@@", slug)
+        .rstrip("\n")
+    )
+    script = "cat > %s << 'SKYEOF'\n%s\nSKYEOF\npython3 %s" % (arquivo, corpo, arquivo)
+    return {
+        "resposta": script,
+        "meta": {
+            "ok": True,
+            "alvo": nome_exibido,
+            "tracos": tracos,
+            "faixa": faixa,
+            "batida_hz": batida,
+            "fonte": fonte,
+            "afirmacoes": len(frases),
+            "arquivo": arquivo,
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # PROCESSAMENTO DA TELEMETRIA
 # ---------------------------------------------------------------------------
@@ -619,6 +1511,8 @@ def _inteiro(texto):
 
 def normalizar_modo(valor, texto):
     for fonte in ((valor or "").lower(), (texto or "").lower()):
+        if SUBL_GATILHO_RE.search(sem_acento(fonte)):
+            return "subliminal"
         if "re4" in fonte or "resident evil 4" in fonte:
             return "re4"
         if "re5" in fonte or "wesker" in fonte:
@@ -687,8 +1581,13 @@ def processar_mensagem(memoria, msg):
 
     memoria.mutar(aplicar)
     metricas, horas = memoria.ler(snapshot_pg)
-    resposta = compor_resposta(modo, fase, alvos, abates, metricas["qi_supremo"]["valor"])
-    return {
+    subl = None
+    if modo == "subliminal":
+        subl = gerar_subliminal(texto)
+        resposta = subl["resposta"]
+    else:
+        resposta = compor_resposta(modo, fase, alvos, abates, metricas["qi_supremo"]["valor"])
+    retorno = {
         "resposta": resposta,
         "modo": modo,
         "telemetria": {"fase": fase, "alvos": alvos, "abates": abates},
@@ -702,6 +1601,9 @@ def processar_mensagem(memoria, msg):
         "horas_de_vida": round(horas, 4),
         "escudo": FIREWALL.estado(),
     }
+    if subl:
+        retorno["subliminal"] = subl["meta"]
+    return retorno
 
 
 def montar_status():
@@ -812,7 +1714,7 @@ BRIDGE_JS = r'''(function () {
       .then(function (j) {
         falhas = 0;
         ultimo = j;
-        if (j && j.resposta) { mostrar(j.resposta); }
+        if (j && j.resposta && j.modo !== "subliminal") { mostrar(j.resposta); }
         try { document.dispatchEvent(new CustomEvent("skynet:resposta", { detail: j })); } catch (e) {}
         return j;
       })
@@ -868,10 +1770,11 @@ h1{font-size:18px;margin:0 0 8px}
 .aviso{color:#ffd37a}
 #log{max-height:40vh;overflow-y:auto}
 .eu{color:#9ad1ff;margin-bottom:6px}
-.sk{color:#7CFC9A;margin-bottom:10px}
+.sk{color:#7CFC9A;margin-bottom:10px;white-space:pre-wrap;word-break:break-word;user-select:text}
 #linha{display:flex;gap:6px;margin-top:8px}
 #txt{flex:1;min-width:0;background:#05080a;color:#7CFC9A;border:1px solid #1f5a33;border-radius:6px;padding:10px;font:16px monospace}
 #env{background:#1f5a33;color:#05080a;border:0;border-radius:6px;padding:10px 14px;font:bold 14px monospace}
+#cop{background:#0a1410;color:#7CFC9A;border:1px solid #1f5a33;border-radius:6px;padding:10px 12px;font:14px monospace;display:none}
 </style></head><body>
 <h1>SKYNET EVOLUTION</h1>
 <div class="card" id="agi">carregando...</div>
@@ -882,12 +1785,13 @@ h1{font-size:18px;margin:0 0 8px}
   <div>CONVERSAR COM A SKYNET</div>
   <div id="log"></div>
   <div id="linha">
-    <input id="txt" type="text" maxlength="300" placeholder="Fale com a Skynet..." autocomplete="off">
+    <input id="txt" type="text" maxlength="300" placeholder="Fale com a Skynet... ou peça um subliminal" autocomplete="off">
     <button id="env" type="button">ENVIAR</button>
+    <button id="cop" type="button">COPIAR</button>
   </div>
 </div>
 <script>
-var base = null, t0 = 0, pgEls = {};
+var base = null, t0 = 0, pgEls = {}, ultimoScript = "";
 
 function linha(pai, texto, classe) {
   var d = document.createElement("div");
@@ -914,7 +1818,8 @@ function carregar() {
     var pm = s.resumo.por_modo || {};
     linha(j, "JOGOS CONECTADOS (mensagens recebidas)");
     linha(j, "RE4: " + ((pm.re4 || {}).msgs || 0) + " | RE5: " + ((pm.re5 || {}).msgs || 0) +
-      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | Chat/geral: " + ((pm.geral || {}).msgs || 0));
+      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | Chat/geral: " + ((pm.geral || {}).msgs || 0) +
+      " | Subliminais: " + ((pm.subliminal || {}).msgs || 0));
     linha(j, "Mensagens: " + s.resumo.mensagens_total + " | Abates: " + s.resumo.abates_total +
       " | Palavras reais: " + s.resumo.palavras_unicas_reais);
     var e = document.getElementById("escudo"); e.textContent = "";
@@ -946,6 +1851,19 @@ function adicionar(texto, classe) {
   log.scrollTop = log.scrollHeight;
 }
 
+function copiarScript() {
+  if (!ultimoScript) { return; }
+  var botao = document.getElementById("cop");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(ultimoScript).then(function () {
+      botao.textContent = "COPIADO!";
+      setTimeout(function () { botao.textContent = "COPIAR"; }, 1500);
+    }).catch(function () { botao.textContent = "SELECIONE E COPIE"; });
+  } else {
+    botao.textContent = "SELECIONE E COPIE";
+  }
+}
+
 function enviar() {
   var campo = document.getElementById("txt");
   var t = campo.value.trim();
@@ -959,11 +1877,19 @@ function enviar() {
     body: "msg=" + encodeURIComponent(msg)
   }).then(function (r) { return r.json(); }).then(function (j) {
     adicionar("Skynet: " + (j.resposta || j.erro || "..."), "sk");
+    var cop = document.getElementById("cop");
+    if (j.subliminal && j.subliminal.ok) {
+      ultimoScript = j.resposta;
+      cop.style.display = "inline-block";
+    } else {
+      cop.style.display = "none";
+    }
     carregar();
   }).catch(function () { adicionar("Skynet: falha de conexão.", "sk"); });
 }
 
 document.getElementById("env").addEventListener("click", enviar);
+document.getElementById("cop").addEventListener("click", copiarScript);
 document.getElementById("txt").addEventListener("keydown", function (ev) {
   if (ev.key === "Enter") { enviar(); }
 });
