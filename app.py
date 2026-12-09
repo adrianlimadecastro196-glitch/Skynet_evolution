@@ -19,8 +19,8 @@ NOVO - Gerador de subliminal / binaural (Termux):
     faca um audio subliminal para ter inteligencia analitica fria
   A resposta e um bloco que COMECA com "cat > arquivo.py << 'SKYEOF'" e TERMINA com
   "python3 arquivo.py" seguido de "mv *.wav *.txt /sdcard/Download/".
-  O script gera o audio de 1 hora (.wav) e o relatorio (.txt) com afirmacoes,
-  beneficios absorvidos e sinais/gatilhos de ativacao.
+  O script gera o audio de 1 hora (.wav) e o relatorio (.txt) com pilares de
+  beneficios (texto longo e denso) e sinais/gatilhos de ativacao.
   Cole o bloco inteiro no Termux (antes: pkg install python espeak e
   termux-setup-storage para liberar a pasta Download).
 
@@ -674,7 +674,7 @@ TRACOS = {
         ],
     },
     "frieza": {
-        "gatilhos": ["frie", "frio", "imperturb", "impass", "sangue frio", "insensivel"],
+        "gatilhos": ["frie", "frio", "fria", "imperturb", "impass", "sangue frio", "insensivel"],
         "faixa": "theta",
         "frases": [
             "Eu mantenho a mente fria em qualquer situação.",
@@ -1035,163 +1035,257 @@ TRACOS = {
     },
 }
 
-# Beneficios absorvidos (metas e transformacoes) por caracteristica.
-BENEFICIOS = {
-    "analitico": [
-        "Decompor problemas complexos em partes simples e resolver uma por uma.",
-        "Enxergar padrões e relações de causa e efeito antes dos outros.",
-        "Decidir com base em dados e lógica, não em impulso.",
-    ],
-    "frieza": [
-        "Manter a cabeça fria quando o ambiente esquenta.",
-        "Separar emoção de decisão e agir pelo que é útil.",
-        "Não reagir a provocações e preservar a própria energia.",
-    ],
-    "estrategia": [
-        "Pensar vários passos à frente em qualquer situação.",
-        "Antecipar cenários e preparar respostas antes de precisar delas.",
-        "Escolher batalhas com inteligência e poupar recursos.",
-    ],
-    "foco": [
-        "Entrar em estado de concentração profunda com rapidez.",
-        "Resistir a distrações e terminar o que começou.",
-        "Render mais em menos tempo de trabalho.",
-    ],
-    "disciplina": [
-        "Cumprir a rotina mesmo sem motivação.",
-        "Construir hábitos sólidos que sustentam as metas.",
-        "Confiar em si mesmo porque cumpre o que promete.",
-    ],
-    "confianca": [
-        "Falar e agir com segurança em ambientes novos.",
-        "Ocupar o próprio espaço sem pedir permissão.",
-        "Reduzir a dependência de aprovação externa.",
-    ],
-    "carisma": [
-        "Gerar boa impressão com naturalidade.",
-        "Facilitar conversas e abrir portas para oportunidades.",
-        "Transmitir presença marcante sem esforço forçado.",
-    ],
-    "observacao": [
-        "Notar detalhes e sinais que passam despercebidos.",
-        "Ler o ambiente antes de agir ou falar.",
-        "Aprender mais ouvindo e observando do que falando.",
-    ],
-    "calma": [
-        "Reduzir a tensão do corpo e desacelerar a mente.",
-        "Responder ao caos com serenidade.",
-        "Recuperar o equilíbrio rapidamente depois de um dia difícil.",
-    ],
-    "memoria": [
-        "Reter informações por mais tempo com menos esforço.",
-        "Organizar o conhecimento de forma clara na mente.",
-        "Estudar com mais prazer e eficiência.",
-    ],
-    "lideranca": [
-        "Assumir responsabilidade com firmeza serena.",
-        "Inspirar confiança em quem está ao redor.",
-        "Conduzir situações difíceis pelo exemplo.",
-    ],
-    "resiliencia": [
-        "Levantar mais rápido depois de falhas e derrotas.",
-        "Transformar obstáculos em aprendizado.",
-        "Persistir quando a maioria desiste.",
-    ],
-    "criatividade": [
-        "Gerar ideias originais com mais facilidade.",
-        "Conectar conceitos distantes em soluções novas.",
-        "Enxergar possibilidades onde outros veem limites.",
-    ],
-    "autocontrole": [
-        "Dominar impulsos e escolher a reação certa.",
-        "Manter a compostura sob pressão.",
-        "Agir de forma deliberada, não reativa.",
-    ],
-    "discricao": [
-        "Revelar apenas o necessário e manter o próprio ritmo.",
-        "Operar com presença silenciosa e eficiente.",
-        "Preservar a privacidade e a energia mental.",
-    ],
-    "independencia": [
-        "Sentir-se bem na própria companhia.",
-        "Confiar no próprio julgamento antes de buscar opiniões.",
-        "Construir o próprio caminho com autonomia.",
-    ],
-    "persuasao": [
-        "Comunicar ideias com clareza e impacto.",
-        "Escolher as palavras certas para cada contexto.",
-        "Falar em público com firmeza e segurança.",
-    ],
-    "intuicao": [
-        "Perceber intenções por trás de palavras e gestos.",
-        "Confiar em instintos treinados pela experiência.",
-        "Compreender melhor o que as pessoas sentem e precisam.",
-    ],
-    "coragem": [
-        "Agir apesar do medo, com inteligência.",
-        "Sair da zona de conforto com firmeza.",
-        "Encarar desafios novos sem paralisia.",
-    ],
-    "energia": [
-        "Acordar com mais disposição e motivação.",
-        "Converter vontade em ação consistente.",
-        "Manter a vitalidade ao longo do dia.",
-    ],
-    "produtividade": [
-        "Priorizar o que realmente importa.",
-        "Começar tarefas sem adiar.",
-        "Entregar resultados com qualidade e no prazo.",
-    ],
-    "humor": [
-        "Levar a vida com leveza sem perder a firmeza.",
-        "Criar conexão com as pessoas usando bom humor.",
-        "Rir de si mesmo sem se diminuir.",
-    ],
-    "sabedoria": [
-        "Pensar antes de falar e antes de agir.",
-        "Enxergar o quadro maior em cada situação.",
-        "Aprender com a reflexão e com a experiência.",
-    ],
-    "paciencia": [
-        "Esperar o momento certo sem ansiedade.",
-        "Confiar no processo enquanto os resultados amadurecem.",
-        "Não se apressar em decisões importantes.",
-    ],
-    "ambicao": [
-        "Perseguir metas grandes com trabalho inteligente.",
-        "Criar e reconhecer oportunidades.",
-        "Transformar objetivos em conquistas concretas.",
-    ],
-    "adaptabilidade": [
-        "Ajustar-se rápido a mudanças e ambientes novos.",
-        "Ver mudanças como oportunidades.",
-        "Reinventar-se quando necessário.",
-    ],
-    "resolucao": [
-        "Resolver problemas com rapidez e clareza.",
-        "Investigar até encontrar a causa raiz.",
-        "Encontrar soluções onde outros veem obstáculos.",
-    ],
-    "sono": [
-        "Adormecer com mais facilidade.",
-        "Ter um sono mais profundo e reparador.",
-        "Acordar descansado e disposto.",
-    ],
-    "ansiedade": [
-        "Reduzir a sensação de pressão e preocupação.",
-        "Soltar o que não pode ser controlado.",
-        "Viver o momento presente com mais paz.",
-    ],
-    "fisico": [
-        "Aumentar a motivação para treinar com constância.",
-        "Melhorar a resistência e a recuperação.",
-        "Cuidar do corpo com disciplina.",
-    ],
-    "reflexos": [
-        "Reagir com mais agilidade e precisão.",
-        "Sincronizar mente e corpo em movimento.",
-        "Decidir rápido em situações de pressão.",
-    ],
+# Pilares de beneficios (texto corrido, denso, em segunda pessoa) por caracteristica.
+# Cada entrada: (titulo, [linhas]). Foco em dominio de si, clareza e estrategia.
+PILARES = {
+    "analitico": ("A MENTE ANALÍTICA", [
+        "Você não se deixa levar pela primeira impressão; você decompõe cada situação em partes menores até enxergar a estrutura por baixo do ruído.",
+        "Cada problema vira um mapa de causas, variáveis e consequências, e você resolve primeiro o que sustenta todo o resto.",
+        "Você trata opinião como dado bruto, nunca como verdade, e só aceita uma conclusão depois de testá-la com lógica.",
+        "Padrões que passam despercebidos para a maioria saltam aos seus olhos porque você olha para a relação entre as coisas, não só para as coisas.",
+        "A clareza que nasce desse método dá a você uma vantagem silenciosa: enquanto os outros reagem, você já compreendeu.",
+        "A inteligência analítica não é um dom distante; é um hábito treinado todos os dias, e a cada dia ele fica mais afiado.",
+    ]),
+    "frieza": ("A FRIEZA ESTRATÉGICA", [
+        "Você não reage por impulso; você observa o estímulo, separa a emoção do fato e só depois escolhe a resposta.",
+        "A frieza que você cultiva não é ausência de sentimento, é domínio sobre ele: sentir tudo, mas decidir com a cabeça.",
+        "Provocações perdem o poder quando encontram uma mente que as analisa como informação e não como ofensa.",
+        "Sua energia é um recurso escasso e você a gasta apenas onde existe retorno real.",
+        "Em meio ao caos, sua calma se torna o ponto de referência estável, e isso muda o rumo de qualquer ambiente.",
+        "Cada decisão passa pelo filtro da razão antes de virar ação, e por isso seus erros diminuem e sua precisão cresce.",
+    ]),
+    "estrategia": ("O TABULEIRO ESTRATÉGICO", [
+        "Você pensa em camadas: o que acontece agora, o que acontece depois e o que isso abre ou fecha no futuro.",
+        "Antes de agir, você visualiza ao menos três jogadas à frente e prepara a resposta para cada desfecho provável.",
+        "Você escolhe batalhas com cuidado, porque sabe que vencer tudo custa mais do que vencer o que importa.",
+        "Informação é a sua principal ferramenta: você coleta, organiza e só então move a peça certa no momento certo.",
+        "Paciência, para você, é uma arma de planejamento, não de espera passiva.",
+        "Quem enxerga o tabuleiro inteiro raramente é surpreendido, e você treina esse olhar a cada decisão.",
+    ]),
+    "foco": ("O FOCO INABALÁVEL", [
+        "Sua atenção obedece à sua vontade, e não ao barulho ao redor.",
+        "Você entra em estado de concentração profunda com rapidez e permanece nele até a tarefa estar concluída.",
+        "Distrações perdem valor quando você sabe exatamente qual é o único objetivo daquele momento.",
+        "Um bloco de foco total rende mais do que horas de atenção dividida, e você sabe protegê-lo.",
+        "Você termina o que começa, porque a conclusão é o que transforma esforço em resultado.",
+        "Esse foco se fortalece a cada repetição, até se tornar o seu estado natural de trabalho.",
+    ]),
+    "disciplina": ("A DISCIPLINA SILENCIOSA", [
+        "Você cumpre o que promete a si mesmo, e é isso que constrói a confiança mais sólida que existe: a própria.",
+        "Motivação oscila; disciplina permanece. Você age pela rotina, não pelo humor do dia.",
+        "Pequenas ações repetidas com constância formam uma estrutura que ninguém consegue derrubar de uma vez.",
+        "Você faz o necessário mesmo sem vontade, e essa decisão diária é o que o separa da maioria.",
+        "Hábitos bem construídos trabalham por você enquanto sua mente se dedica a problemas maiores.",
+        "Cada dia cumprido reforça a identidade de alguém que não negocia com a própria preguiça.",
+    ]),
+    "confianca": ("A CONFIANÇA SEM RUÍDO", [
+        "Sua segurança não vem de plateia; ela vem de saber o que você é capaz de fazer.",
+        "Você ocupa o seu espaço sem pedir licença e sem precisar provar nada a ninguém.",
+        "Sua postura, sua voz e seu ritmo comunicam firmeza antes mesmo de você dizer a primeira palavra.",
+        "Críticas passam por você como informação a ser avaliada, nunca como ameaça à sua identidade.",
+        "Você aceita o desconforto de situações novas porque sabe que é nele que a confiança se renova.",
+        "Quanto mais você cumpre o que decide, mais natural se torna a certeza de que pode confiar em si mesmo.",
+    ]),
+    "carisma": ("A PRESENÇA MARCANTE", [
+        "Presença não é volume; é a qualidade de estar inteiro em cada conversa.",
+        "Você escuta com atenção real, e isso faz as pessoas se sentirem vistas ao seu lado.",
+        "Seu tom calmo e sua postura aberta criam um ambiente onde os outros baixam a guarda por vontade própria.",
+        "Você fala com naturalidade e charme, sem forçar, sem teatro e sem necessidade de impressionar.",
+        "Um olhar firme e um sorriso contido dizem mais do que um discurso inteiro.",
+        "O carisma que você desenvolve é a soma de respeito, atenção e segurança, e ele cresce com a prática.",
+    ]),
+    "observacao": ("O OLHAR QUE ENXERGA TUDO", [
+        "Você observa antes de falar, e por isso sabe mais do que mostra.",
+        "Detalhes de postura, de tom e de contexto que passam despercebidos formam, para você, um quadro claro do ambiente.",
+        "Cada conversa é uma fonte de dados: o que é dito, o que é evitado e o que é repetido.",
+        "Você nota pequenos sinais de mudança antes que eles se tornem grandes acontecimentos.",
+        "Escutar mais do que falar é a sua forma de aprender mais rápido do que todos ao redor.",
+        "A atenção que você treina se torna uma segunda visão, sempre ligada e discreta.",
+    ]),
+    "calma": ("A CALMA PROFUNDA", [
+        "Sua respiração é o botão de controle da mente, e você sabe girá-lo quando quiser.",
+        "A tensão deixa o corpo a cada expiração lenta, e a mente acompanha o ritmo da respiração.",
+        "Diante de pressão, você desacelera em vez de acelerar, e a clareza aparece no silêncio.",
+        "O caos externo não tem permissão para atravessar a porta da sua mente.",
+        "Você recupera o equilíbrio com rapidez porque treinou o retorno ao centro todos os dias.",
+        "Calma, para você, é uma forma de força, não de fraqueza.",
+    ]),
+    "memoria": ("A MEMÓRIA AFIADA", [
+        "Você guarda informações com facilidade porque as organiza em estruturas claras.",
+        "Cada novo conhecimento se conecta ao que você já sabe, formando uma rede que se fortalece a cada dia.",
+        "Ao estudar, sua mente foca no essencial e descarta o ruído, retendo o que importa por mais tempo.",
+        "Você recorda o que precisa na hora certa porque revisa com método e constância.",
+        "Aprender se torna prazeroso quando você percebe a própria evolução.",
+        "Sua memória é um arquivo vivo que cresce e se refina com o uso.",
+    ]),
+    "lideranca": ("A LIDERANÇA SERENA", [
+        "Você lidera pelo exemplo e pela clareza, não pelo grito.",
+        "Assume a responsabilidade das decisões difíceis sem buscar culpados.",
+        "Sua firmeza é calma, e é essa calma que faz os outros confiarem no seu rumo.",
+        "Você escuta antes de decidir, e decide com convicção depois de ouvir.",
+        "Em momentos de crise, sua voz estável organiza o ambiente à sua volta.",
+        "Liderar é servir a um objetivo maior com disciplina, e você treina isso todos os dias.",
+    ]),
+    "resiliencia": ("A RESILIÊNCIA INABALÁVEL", [
+        "Cada queda é um dado a ser analisado, e você se levanta com mais informação do que tinha antes.",
+        "Obstáculos não diminuem sua força; eles a treinam.",
+        "Você persiste quando a maioria desiste, porque sabe que o resultado costuma esperar do outro lado do esforço.",
+        "Sua força mental se constrói com repetição, e nenhum fracasso apaga a direção que você escolheu.",
+        "Você transforma dor em método e erro em ajuste.",
+        "O que não vence você apenas afia a sua mente.",
+    ]),
+    "criatividade": ("A MENTE CRIATIVA", [
+        "Você conecta ideias distantes e encontra soluções onde os outros veem limites.",
+        "Sua imaginação é uma ferramenta de engenharia: ela testa possibilidades antes de o mundo real exigir.",
+        "Ideias novas surgem quando você dá espaço ao silêncio e à curiosidade.",
+        "Você não tem medo de rascunhos imperfeitos, porque sabe que a originalidade nasce da iteração.",
+        "Cada problema é um convite para inventar um caminho novo.",
+        "Sua criatividade cresce com a prática, como um músculo bem treinado.",
+    ]),
+    "autocontrole": ("O DOMÍNIO DE SI", [
+        "Você é o dono das próprias ações, e nenhum impulso tem o direito de decidir por você.",
+        "Entre o estímulo e a resposta existe um espaço, e é nele que você exerce a sua liberdade.",
+        "Você respira antes de responder e pensa antes de agir, e por isso raramente se arrepende.",
+        "A compostura sob pressão é a prova mais visível de uma mente bem treinada.",
+        "Você dominou o impulso de provar, de reagir e de se explicar sem necessidade.",
+        "Cada pequena vitória sobre si mesmo fortalece a próxima.",
+    ]),
+    "discricao": ("A PRESENÇA DISCRETA", [
+        "Você revela apenas o necessário e mantém o resto sob a sua guarda.",
+        "Seu silêncio não é vazio; é denso, atento e calculado.",
+        "Você observa antes de se expor e entende o ambiente antes de ocupar o centro dele.",
+        "Preservar a própria privacidade é preservar a própria liberdade de movimento.",
+        "Quem fala menos costuma ser ouvido com mais atenção quando decide falar.",
+        "Sua força não precisa de plateia para existir.",
+    ]),
+    "independencia": ("A INDEPENDÊNCIA TOTAL", [
+        "Sua paz vem de dentro e não depende de aprovação externa.",
+        "Você se sente inteiro na própria companhia e usa a solidão como espaço de construção.",
+        "Você confia no seu julgamento depois de pesar as opiniões, mas a decisão final é sempre sua.",
+        "Constrói o seu caminho com as próprias mãos e assume o resultado com maturidade.",
+        "Você não precisa de multidão para validar a sua direção.",
+        "A autonomia que você cultiva é a base de todas as outras forças.",
+    ]),
+    "persuasao": ("A ARTE DA PERSUASÃO", [
+        "Você comunica ideias com clareza, e a clareza é a forma mais elegante de convencer.",
+        "Antes de falar, você entende o que o outro precisa ouvir e escolhe as palavras com precisão.",
+        "Escutar com atenção real é o primeiro passo de qualquer influência legítima.",
+        "Seus argumentos são sólidos porque se apoiam em fatos, lógica e respeito pelo interlocutor.",
+        "Seu tom firme e sua voz segura fazem de você alguém difícil de ignorar em qualquer reunião.",
+        "Persuadir, para você, é conduzir pessoas a uma boa decisão, e não empurrá-las até ela.",
+    ]),
+    "intuicao": ("A INTUIÇÃO TREINADA", [
+        "Você lê pessoas com a mesma atenção com que lê um texto: tom, ritmo, pausas e escolhas de palavras.",
+        "Sua intuição é experiência condensada, e você aprende a confiar nela depois de testá-la.",
+        "Você percebe a intenção por trás das palavras ao notar o que combina e o que destoa.",
+        "Linguagem corporal, hesitações e silêncios se tornam informação útil para entender o que o outro sente.",
+        "Você usa essa leitura para se comunicar melhor e decidir com mais precisão, sem jamais perder o respeito.",
+        "Quanto mais você observa, mais afiado o seu instinto se torna.",
+    ]),
+    "coragem": ("A CORAGEM LÚCIDA", [
+        "Coragem, para você, é agir com clareza apesar do medo.",
+        "Você mede o risco, aceita o preço e dá o primeiro passo antes que a dúvida cresça.",
+        "Sai da zona de conforto com método e não com imprudência.",
+        "O desconhecido deixa de ser ameaça quando você o trata como terreno a ser mapeado.",
+        "Cada passo dado apesar do medo diminui o tamanho do próximo.",
+        "Sua audácia é calculada, e por isso é duradoura.",
+    ]),
+    "energia": ("A ENERGIA CONSTANTE", [
+        "Você acorda com propósito e transforma vontade em ação logo nas primeiras horas.",
+        "Sua vitalidade vem de hábitos bem cuidados: sono, movimento e alimentação com disciplina.",
+        "Você distribui a energia ao longo do dia com inteligência, sem desperdiçá-la em ruído.",
+        "Quando a motivação cai, a rotina assume o comando e mantém o motor ligado.",
+        "Seu corpo e sua mente respondem como um sistema afinado.",
+        "A cada dia você se sente um pouco mais vivo e capaz.",
+    ]),
+    "produtividade": ("A PRODUTIVIDADE EFICIENTE", [
+        "Você prioriza o essencial e corta o que não move os seus objetivos.",
+        "Começa as tarefas sem adiar, porque sabe que o início quebra a maior parte da resistência.",
+        "Organiza o seu tempo em blocos claros e protege cada um deles.",
+        "Mede progresso por entregas reais, não por aparência de ocupação.",
+        "Seu método simplifica o trabalho e libera espaço para o que exige mais da sua mente.",
+        "Eficiência é a sua forma de respeitar o próprio tempo.",
+    ]),
+    "humor": ("O HUMOR INTELIGENTE", [
+        "Você leva a vida com leveza sem perder a firmeza.",
+        "Seu humor é rápido, espirituoso e sempre sob controle.",
+        "Rir de si mesmo sem se diminuir mostra uma segurança que poucos têm.",
+        "O bom humor desarma tensões e cria conexões que a seriedade sozinha não consegue.",
+        "Você escolhe o momento certo da piada, e isso é uma forma de inteligência social.",
+        "A leveza é uma ferramenta, não uma fuga.",
+    ]),
+    "sabedoria": ("A SABEDORIA FRIA", [
+        "Você pensa antes de falar e entende antes de julgar.",
+        "Enxerga o quadro maior, onde a maioria só vê o detalhe do momento.",
+        "Aprende com a experiência e com a reflexão, e transforma ambas em critério.",
+        "Distingue o urgente do importante e dedica a sua atenção ao que realmente muda o futuro.",
+        "A maturidade que você constrói é feita de silêncio, leitura e observação.",
+        "A sabedoria cresce em você a cada decisão bem pensada.",
+    ]),
+    "paciencia": ("A PACIÊNCIA ESTRATÉGICA", [
+        "Você sabe esperar o momento certo, porque entende que o tempo trabalha a favor de quem se prepara.",
+        "Não se apressa em decisões importantes e deixa os resultados amadurecerem.",
+        "A paciência, para você, é ação silenciosa: construir enquanto os outros reclamam da demora.",
+        "Você confia no processo e mantém a calma enquanto ele se desenrola.",
+        "Avançar com firmeza e sem pressa é a sua marca.",
+        "Quem domina o próprio ritmo raramente é conduzido pelo ritmo alheio.",
+    ]),
+    "ambicao": ("A AMBIÇÃO DETERMINADA", [
+        "Você persegue metas grandes com trabalho inteligente e constância.",
+        "Divide objetivos enormes em etapas claras e executa uma por vez.",
+        "Reconhece e cria oportunidades porque está sempre preparado quando elas surgem.",
+        "Sua ambição é disciplinada: ela se expressa em ações diárias, e não em sonhos soltos.",
+        "Você merece prosperar e se compromete a construir isso com método.",
+        "Cada meta alcançada se torna a base da próxima.",
+    ]),
+    "adaptabilidade": ("A ADAPTAÇÃO FLUIDA", [
+        "Você se ajusta a mudanças com rapidez e as enxerga como oportunidades.",
+        "Em ambientes novos, observa as regras, entende o ritmo e encontra o seu lugar.",
+        "Sua mente é flexível, mas os seus princípios permanecem firmes.",
+        "Você se reinventa quando necessário sem perder a essência.",
+        "O que muda ao seu redor não consegue desorganizar o que está dentro de você.",
+        "Adaptar-se é uma forma de inteligência, e você a pratica todos os dias.",
+    ]),
+    "resolucao": ("O RESOLVEDOR DE PROBLEMAS", [
+        "Você enxerga todo problema como um quebra-cabeça com solução.",
+        "Investiga até chegar à causa raiz e não se contenta com remendos.",
+        "Usa dedução para eliminar hipóteses e chegar à resposta mais provável.",
+        "Mantém a cabeça fria diante de qualquer desafio e age com método.",
+        "Onde os outros veem obstáculos, você enxerga caminhos a testar.",
+        "Cada problema resolvido amplia a sua capacidade de resolver o próximo.",
+    ]),
+    "sono": ("O DESCANSO PROFUNDO", [
+        "A cada respiração lenta, o seu corpo afunda mais no descanso.",
+        "Você solta os pensamentos do dia e permite que a mente desacelere.",
+        "Seu sono é profundo e reparador, e o corpo se recompõe por completo.",
+        "Você acorda descansado, claro e disposto para o que vem.",
+        "O silêncio da noite é o seu aliado na recuperação.",
+        "Dormir bem é parte do seu treinamento.",
+    ]),
+    "ansiedade": ("A MENTE EM PAZ", [
+        "Você solta o que não pode controlar e se concentra no que pode.",
+        "Sua respiração acalma o sistema nervoso e traz a mente de volta ao presente.",
+        "Diante da pressão, você mantém a leveza e a lucidez.",
+        "Preocupações perdem força quando são divididas em passos pequenos e possíveis.",
+        "Você está seguro, firme e presente neste momento.",
+        "A tranquilidade se torna um hábito mental que cresce a cada dia.",
+    ]),
+    "fisico": ("O CORPO FORTE", [
+        "Você treina com constância e respeita o processo de evolução do corpo.",
+        "A disciplina física alimenta a disciplina mental, e vice-versa.",
+        "Sua resistência aumenta a cada semana, e a sua recuperação fica mais rápida.",
+        "Você cuida de alimentação, descanso e movimento como partes de um mesmo sistema.",
+        "Um corpo forte sustenta uma mente firme.",
+        "Cada treino é um voto de confiança no seu futuro.",
+    ]),
+    "reflexos": ("OS REFLEXOS AFIADOS", [
+        "Mente e corpo trabalham em sincronia, e você reage com precisão.",
+        "Você percebe e decide em frações de segundo porque treinou a atenção.",
+        "Seus movimentos são leves, econômicos e controlados.",
+        "Sob pressão, a sua resposta é rápida sem ser descuidada.",
+        "A calma é o que torna a velocidade possível.",
+        "Cada repetição afina a conexão entre percepção e ação.",
+    ]),
 }
 
 # Sinais / gatilhos de ativacao mental rapida (ancoras de respiracao e palavra-chave).
@@ -1457,7 +1551,7 @@ import wave
 
 NOME = @@NOME_JSON@@
 FRASES = @@FRASES_JSON@@
-BENEFICIOS = @@BENEF_JSON@@
+PILARES = @@PILARES_JSON@@
 SINAIS = @@SINAIS_JSON@@
 BASE_HZ = @@BASE@@
 BATIDA_HZ = @@BEAT@@
@@ -1573,15 +1667,15 @@ def escrever_relatorio():
     linhas.append("   Arquetipo: " + NOME)
     linhas.append("   Duracao: %d minutos | Binaural: base %s Hz, batida %s Hz" % (MINUTOS, BASE_HZ, BATIDA_HZ))
     linhas.append("")
-    linhas.append("2) AFIRMACOES")
-    for i, frase in enumerate(FRASES, 1):
-        linhas.append("   %02d. %s" % (i, frase))
+    linhas.append("2) PILARES DE BENEFICIOS")
     linhas.append("")
-    linhas.append("3) BENEFICIOS ABSORVIDOS")
-    for i, item in enumerate(BENEFICIOS, 1):
-        linhas.append("   %02d. %s" % (i, item))
-    linhas.append("")
-    linhas.append("4) SINAIS / GATILHOS DE ATIVACAO")
+    for pilar in PILARES:
+        linhas.append(pilar["titulo"])
+        linhas.append("")
+        for texto in pilar["linhas"]:
+            linhas.append(texto)
+        linhas.append("")
+    linhas.append("3) SINAIS / GATILHOS DE ATIVACAO")
     for i, item in enumerate(SINAIS, 1):
         linhas.append("   %02d. %s" % (i, item))
     linhas.append("")
@@ -1730,11 +1824,31 @@ def _montar_lista(biblioteca, tracos, limite):
     return itens
 
 
-def _montar_beneficios(tracos, nome_p, descr, limite=14):
-    itens = _montar_lista(BENEFICIOS, tracos, limite)
+def _montar_pilares(tracos, nome_p, descr):
+    pilares = []
     if nome_p:
-        itens.insert(0, "Absorver %s como arquétipo de referência, adaptado ao seu próprio caminho." % descr)
-    return itens
+        pilares.append(
+            {
+                "titulo": "♤ O ARQUÉTIPO: %s ♤" % nome_p.upper(),
+                "linhas": [
+                    "Você absorve %s como referência de mentalidade e a adapta ao seu próprio caminho." % descr,
+                    "O arquétipo não é uma máscara a vestir; é um padrão de pensamento que você estuda, "
+                    "entende e incorpora com autenticidade.",
+                    "Cada pilar a seguir descreve uma das qualidades que formam esse padrão e que você "
+                    "treina um pouco mais a cada dia.",
+                ],
+            }
+        )
+    for t in tracos:
+        if t in PILARES:
+            titulo, linhas = PILARES[t]
+            pilares.append({"titulo": "♤ %s ♤" % titulo, "linhas": list(linhas)})
+    return pilares
+
+
+def _pilares_de_lista(beneficios, alvo):
+    nome = re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:40].upper() or "OBJETIVO"
+    return [{"titulo": "♤ BENEFÍCIOS: %s ♤" % nome, "linhas": list(beneficios)}]
 
 
 def _montar_sinais(tracos, nome_p, limite=10):
@@ -1838,7 +1952,7 @@ def gerar_subliminal(texto):
     fonte = "biblioteca"
     if tracos:
         frases = _montar_frases(tracos, nome_p, descr)
-        beneficios = _montar_beneficios(tracos, nome_p, descr)
+        pilares = _montar_pilares(tracos, nome_p, descr)
         sinais = _montar_sinais(tracos, nome_p)
     else:
         extra = _consultar_claude(alvo)
@@ -1857,8 +1971,12 @@ def gerar_subliminal(texto):
             beneficios = _beneficios_genericos(alvo)
             sinais = _sinais_genericos(alvo)
             fonte = "generico"
+    if not tracos:
+        pilares = _pilares_de_lista(beneficios, alvo)
     frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f))]
-    beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b))]
+    pilares = [
+        p for p in pilares if not any(BLOQUEIO_RE.search(sem_acento(l)) for l in p["linhas"])
+    ]
     sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s))]
     faixas = Counter(TRACOS[t]["faixa"] for t in tracos if t in TRACOS)
     faixa = faixas.most_common(1)[0][0] if faixas else "alpha"
@@ -1869,7 +1987,7 @@ def gerar_subliminal(texto):
     corpo = (
         SUBL_TEMPLATE.replace("@@NOME_JSON@@", json.dumps(nome_exibido, ensure_ascii=False))
         .replace("@@FRASES_JSON@@", json.dumps(frases, ensure_ascii=False, indent=4))
-        .replace("@@BENEF_JSON@@", json.dumps(beneficios, ensure_ascii=False, indent=4))
+        .replace("@@PILARES_JSON@@", json.dumps(pilares, ensure_ascii=False, indent=4))
         .replace("@@SINAIS_JSON@@", json.dumps(sinais, ensure_ascii=False, indent=4))
         .replace("@@BASE@@", str(base_hz))
         .replace("@@BEAT@@", str(batida))
@@ -1892,7 +2010,7 @@ def gerar_subliminal(texto):
             "batida_hz": batida,
             "fonte": fonte,
             "afirmacoes": len(frases),
-            "beneficios": len(beneficios),
+            "pilares": len(pilares),
             "sinais": len(sinais),
             "arquivo": arquivo,
         },
@@ -2186,338 +2304,4 @@ h1{font-size:18px;margin:0 0 8px}
 <div class="card" id="escudo"></div>
 <div class="card">
   <div>CONVERSAR COM A SKYNET</div>
-  <div id="log"></div>
-  <div id="linha">
-    <input id="txt" type="text" maxlength="300" placeholder="Fale com a Skynet... ou peça um subliminal" autocomplete="off">
-    <button id="env" type="button">ENVIAR</button>
-    <button id="cop" type="button">COPIAR</button>
-  </div>
-</div>
-<script>
-var base = null, t0 = 0, pgEls = {}, ultimoScript = "";
-
-function linha(pai, texto, classe) {
-  var d = document.createElement("div");
-  d.textContent = texto;
-  if (classe) { d.className = classe; }
-  pai.appendChild(d);
-  return d;
-}
-
-function fmt(l) {
-  var e = Math.floor(l);
-  return Math.pow(10, l - e).toFixed(6) + "e+" + e;
-}
-
-function carregar() {
-  fetch("/status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
-    base = s;
-    t0 = performance.now();
-    var a = document.getElementById("agi"); a.textContent = "";
-    linha(a, s.agi.rotulo);
-    linha(a, "Para 100% real: " + s.agi.passo_para_100);
-    linha(a, s.agi.aviso, "aviso");
-    var j = document.getElementById("jogos"); j.textContent = "";
-    var pm = s.resumo.por_modo || {};
-    linha(j, "JOGOS CONECTADOS (mensagens recebidas)");
-    linha(j, "RE4: " + ((pm.re4 || {}).msgs || 0) + " | RE5: " + ((pm.re5 || {}).msgs || 0) +
-      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | Chat/geral: " + ((pm.geral || {}).msgs || 0) +
-      " | Subliminais: " + ((pm.subliminal || {}).msgs || 0));
-    linha(j, "Mensagens: " + s.resumo.mensagens_total + " | Abates: " + s.resumo.abates_total +
-      " | Palavras reais: " + s.resumo.palavras_unicas_reais);
-    var e = document.getElementById("escudo"); e.textContent = "";
-    linha(e, s.escudo.escudo);
-    linha(e, "Ataques: " + s.escudo.ataques_total + " | IPs banidos: " + s.escudo.ips_banidos_total +
-      " | Lockdowns: " + s.escudo.lockdowns_total + " | Assinaturas: " + s.escudo.assinaturas_aprendidas);
-  }).catch(function () {});
-}
-
-function tick() {
-  if (!base) { return; }
-  var dt = (performance.now() - t0) / 1000;
-  var p = document.getElementById("pg");
-  if (!pgEls.horas) {
-    pgEls.horas = linha(p, "");
-    Object.keys(base.metricas_pg).forEach(function (k) { pgEls[k] = linha(p, ""); });
-  }
-  pgEls.horas.textContent = "PG em log10 | horas de vida: " + (base.horas_de_vida + dt / 3600).toFixed(6);
-  Object.keys(base.metricas_pg).forEach(function (k) {
-    var m = base.metricas_pg[k];
-    var l = m.log10 + m.taxa_log10_s * dt;
-    pgEls[k].textContent = k + ": " + fmt(l) + " (log10 " + l.toFixed(9) + ")";
-  });
-}
-
-function adicionar(texto, classe) {
-  var log = document.getElementById("log");
-  linha(log, texto, classe);
-  log.scrollTop = log.scrollHeight;
-}
-
-function copiarScript() {
-  if (!ultimoScript) { return; }
-  var botao = document.getElementById("cop");
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(ultimoScript).then(function () {
-      botao.textContent = "COPIADO!";
-      setTimeout(function () { botao.textContent = "COPIAR"; }, 1500);
-    }).catch(function () { botao.textContent = "SELECIONE E COPIE"; });
-  } else {
-    botao.textContent = "SELECIONE E COPIE";
-  }
-}
-
-function enviar() {
-  var campo = document.getElementById("txt");
-  var t = campo.value.trim();
-  if (!t) { return; }
-  campo.value = "";
-  adicionar("Você: " + t, "eu");
-  var msg = "modo=geral;texto=" + t.replace(/[;=\r\n]/g, " ").slice(0, 300);
-  fetch("/", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: "msg=" + encodeURIComponent(msg)
-  }).then(function (r) { return r.json(); }).then(function (j) {
-    adicionar("Skynet: " + (j.resposta || j.erro || "..."), "sk");
-    var cop = document.getElementById("cop");
-    if (j.subliminal && j.subliminal.ok) {
-      ultimoScript = j.resposta;
-      cop.style.display = "inline-block";
-    } else {
-      cop.style.display = "none";
-    }
-    carregar();
-  }).catch(function () { adicionar("Skynet: falha de conexão.", "sk"); });
-}
-
-document.getElementById("env").addEventListener("click", enviar);
-document.getElementById("cop").addEventListener("click", copiarScript);
-document.getElementById("txt").addEventListener("keydown", function (ev) {
-  if (ev.key === "Enter") { enviar(); }
-});
-carregar();
-setInterval(tick, 100);
-setInterval(carregar, 5000);
-</script></body></html>
-"""
-
-
-# ---------------------------------------------------------------------------
-# HANDLER HTTP
-# ---------------------------------------------------------------------------
-class SkynetHandler(BaseHTTPRequestHandler):
-    server_version = "SkynetEvolution"
-    sys_version = ""
-    timeout = 15
-
-    def log_message(self, formato, *args):
-        pass
-
-    # -- utilidades ---------------------------------------------------------
-    def _ip(self):
-        candidatos = [
-            self.headers.get("CF-Connecting-IP", ""),
-            (self.headers.get("X-Forwarded-For", "") or "").split(",")[0],
-            self.client_address[0],
-        ]
-        for bruto in candidatos:
-            try:
-                return str(ipaddress.ip_address(bruto.strip()))
-            except ValueError:
-                continue
-        return "0.0.0.0"
-
-    def _enviar(self, status, corpo, tipo, extra=None):
-        try:
-            self.send_response(status)
-            self.send_header("Content-Type", tipo)
-            self.send_header("Content-Length", str(len(corpo)))
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Connection", "close")
-            for chave, valor in (extra or {}).items():
-                self.send_header(chave, valor)
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(corpo)
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            pass
-
-    def _json(self, status, objeto, extra=None):
-        corpo = json.dumps(objeto, ensure_ascii=False).encode("utf-8")
-        self._enviar(status, corpo, "application/json; charset=utf-8", extra)
-
-    def _portao(self):
-        ip = self._ip()
-        caminho = urlsplit(self.path).path
-        permitido, status, motivo = ESCUDO_REF().inspecionar(
-            ip, self.command, caminho, self.headers.get("User-Agent", "")
-        )
-        if not permitido:
-            extra = {"Retry-After": "30"} if status == 429 else None
-            self._json(status, {"erro": "Escudo Divino de Proteção ativo", "motivo": motivo}, extra)
-            return None
-        return ip
-
-    # -- metodos ------------------------------------------------------------
-    def do_OPTIONS(self):
-        if self._portao() is None:
-            return
-        self._enviar(204, b"", "text/plain; charset=utf-8")
-
-    def do_GET(self):
-        ip = self._portao()
-        if ip is None:
-            return
-        caminho = urlsplit(self.path).path
-        if caminho == "/":
-            self._enviar(
-                200,
-                PAINEL_HTML.encode("utf-8"),
-                "text/html; charset=utf-8",
-                {
-                    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; "
-                    "style-src 'unsafe-inline'; connect-src 'self'"
-                },
-            )
-        elif caminho == "/bridge.js":
-            self._enviar(
-                200,
-                BRIDGE_JS.encode("utf-8"),
-                "application/javascript; charset=utf-8",
-                {"Cache-Control": "public, max-age=300"},
-            )
-        elif caminho == "/status":
-            self._json(200, montar_status())
-        elif caminho == "/health":
-            self._json(200, {"ok": True, "agi": AGI_ROTULO})
-        else:
-            ESCUDO_REF().registrar_invalido(ip, "rota_inexistente", 1, caminho)
-            self._json(404, {"erro": "nao_encontrado"})
-
-    do_HEAD = do_GET
-
-    def do_POST(self):
-        ip = self._portao()
-        if ip is None:
-            return
-        escudo = ESCUDO_REF()
-        caminho = urlsplit(self.path).path
-        if caminho not in ("/", "/bridge.js"):
-            escudo.registrar_invalido(ip, "rota_inexistente", 1, caminho)
-            return self._json(404, {"erro": "nao_encontrado"})
-
-        tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if tipo != "application/x-www-form-urlencoded":
-            escudo.registrar_invalido(ip, "content_type_invalido", 1, caminho)
-            return self._json(415, {"erro": "use application/x-www-form-urlencoded"})
-
-        try:
-            tamanho = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            return self._json(411, {"erro": "content-length obrigatorio"})
-        if tamanho <= 0 or tamanho > escudo.limite_corpo():
-            escudo.registrar_invalido(ip, "corpo_invalido", 2, caminho)
-            return self._json(413, {"erro": "corpo fora do limite"})
-
-        try:
-            bruto = self.rfile.read(tamanho)
-            if len(bruto) != tamanho:
-                raise OSError("corpo incompleto")
-            texto = bruto.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            return self._json(400, {"erro": "corpo ilegivel"})
-
-        try:
-            campos = parse_qs(texto, keep_blank_values=True, max_num_fields=20)
-        except ValueError:
-            escudo.registrar_invalido(ip, "formulario_invalido", 1, caminho)
-            return self._json(400, {"erro": "formulario invalido"})
-
-        msg = (campos.get("msg") or [""])[0]
-        if not msg.strip():
-            return self._json(400, {"erro": "parametro msg ausente"})
-        msg = msg[:1000]
-
-        if not escudo.inspecionar_payload(ip, [unquote_plus(texto), unquote_plus(msg)]):
-            return self._json(403, {"erro": "Escudo Divino de Proteção ativo", "motivo": "payload"})
-
-        try:
-            self._json(200, processar_mensagem(MEMORIA, msg))
-        except Exception as erro:  # nunca derruba o servidor, nunca vaza detalhes
-            print("[erro] processamento:", repr(erro), flush=True)
-            self._json(500, {"erro": "falha_interna"})
-
-    def _metodo_invalido(self):
-        ip = self._portao()
-        if ip is None:
-            return
-        ESCUDO_REF().registrar_invalido(ip, "metodo_invalido", 1, urlsplit(self.path).path)
-        self._json(405, {"erro": "metodo_nao_permitido"}, {"Allow": "GET, POST, OPTIONS"})
-
-    do_PUT = _metodo_invalido
-    do_DELETE = _metodo_invalido
-    do_PATCH = _metodo_invalido
-    do_TRACE = _metodo_invalido
-    do_CONNECT = _metodo_invalido
-
-
-# ---------------------------------------------------------------------------
-# SERVIDOR (HTTPServer + threads, com teto de conexoes simultaneas)
-# ---------------------------------------------------------------------------
-class ServidorSkynet(ThreadingMixIn, HTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-    request_queue_size = 128
-    _vagas = threading.BoundedSemaphore(256)
-
-    def process_request(self, request, client_address):
-        if not self._vagas.acquire(blocking=False):
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self._vagas.release()
-            raise
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._vagas.release()
-
-
-# ---------------------------------------------------------------------------
-# INSTANCIAS GLOBAIS
-# ---------------------------------------------------------------------------
-MEMORIA = Memoria(MEMORY_FILE)
-REGISTRO = RegistroSeguranca(SECURITY_LOG_FILE)
-FIREWALL = EscudoDivino(MEMORIA, REGISTRO)
-
-
-def ESCUDO_REF():
-    return FIREWALL
-
-
-def main():
-    servidor = ServidorSkynet(("0.0.0.0", PORT), SkynetHandler)
-    REGISTRO.escrever("servidor_iniciado", porta=PORT)
-    print("Skynet Evolution online na porta %d | %s" % (PORT, AGI_ROTULO), flush=True)
-    try:
-        servidor.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        MEMORIA.salvar()
-        servidor.server_close()
-        REGISTRO.escrever("servidor_encerrado")
-
-
-if __name__ == "__main__":
-    main()
+  <div id="log"></di
