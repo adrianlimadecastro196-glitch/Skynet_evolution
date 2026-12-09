@@ -17,8 +17,12 @@ NOVO - Gerador de subliminal / binaural (Termux):
   No chat do painel (ou msg=modo=geral;texto=...) peca por exemplo:
     faca um subliminal para ser Ayanokoji Kiyotaka
     faca um audio subliminal para ter inteligencia analitica fria
-  A resposta e um bloco que COMECA com "cat" e TERMINA com "python3 arquivo.py".
-  Cole o bloco inteiro no Termux (antes: pkg install python espeak).
+  A resposta e um bloco que COMECA com "cat > arquivo.py << 'SKYEOF'" e TERMINA com
+  "python3 arquivo.py" seguido de "mv *.wav *.txt /sdcard/Download/".
+  O script gera o audio de 1 hora (.wav) e o relatorio (.txt) com afirmacoes,
+  beneficios absorvidos e sinais/gatilhos de ativacao.
+  Cole o bloco inteiro no Termux (antes: pkg install python espeak e
+  termux-setup-storage para liberar a pasta Download).
 
 Execucao: python skynet_server.py   (usa a variavel PORT do Render)
 """
@@ -1031,6 +1035,293 @@ TRACOS = {
     },
 }
 
+# Beneficios absorvidos (metas e transformacoes) por caracteristica.
+BENEFICIOS = {
+    "analitico": [
+        "Decompor problemas complexos em partes simples e resolver uma por uma.",
+        "Enxergar padrões e relações de causa e efeito antes dos outros.",
+        "Decidir com base em dados e lógica, não em impulso.",
+    ],
+    "frieza": [
+        "Manter a cabeça fria quando o ambiente esquenta.",
+        "Separar emoção de decisão e agir pelo que é útil.",
+        "Não reagir a provocações e preservar a própria energia.",
+    ],
+    "estrategia": [
+        "Pensar vários passos à frente em qualquer situação.",
+        "Antecipar cenários e preparar respostas antes de precisar delas.",
+        "Escolher batalhas com inteligência e poupar recursos.",
+    ],
+    "foco": [
+        "Entrar em estado de concentração profunda com rapidez.",
+        "Resistir a distrações e terminar o que começou.",
+        "Render mais em menos tempo de trabalho.",
+    ],
+    "disciplina": [
+        "Cumprir a rotina mesmo sem motivação.",
+        "Construir hábitos sólidos que sustentam as metas.",
+        "Confiar em si mesmo porque cumpre o que promete.",
+    ],
+    "confianca": [
+        "Falar e agir com segurança em ambientes novos.",
+        "Ocupar o próprio espaço sem pedir permissão.",
+        "Reduzir a dependência de aprovação externa.",
+    ],
+    "carisma": [
+        "Gerar boa impressão com naturalidade.",
+        "Facilitar conversas e abrir portas para oportunidades.",
+        "Transmitir presença marcante sem esforço forçado.",
+    ],
+    "observacao": [
+        "Notar detalhes e sinais que passam despercebidos.",
+        "Ler o ambiente antes de agir ou falar.",
+        "Aprender mais ouvindo e observando do que falando.",
+    ],
+    "calma": [
+        "Reduzir a tensão do corpo e desacelerar a mente.",
+        "Responder ao caos com serenidade.",
+        "Recuperar o equilíbrio rapidamente depois de um dia difícil.",
+    ],
+    "memoria": [
+        "Reter informações por mais tempo com menos esforço.",
+        "Organizar o conhecimento de forma clara na mente.",
+        "Estudar com mais prazer e eficiência.",
+    ],
+    "lideranca": [
+        "Assumir responsabilidade com firmeza serena.",
+        "Inspirar confiança em quem está ao redor.",
+        "Conduzir situações difíceis pelo exemplo.",
+    ],
+    "resiliencia": [
+        "Levantar mais rápido depois de falhas e derrotas.",
+        "Transformar obstáculos em aprendizado.",
+        "Persistir quando a maioria desiste.",
+    ],
+    "criatividade": [
+        "Gerar ideias originais com mais facilidade.",
+        "Conectar conceitos distantes em soluções novas.",
+        "Enxergar possibilidades onde outros veem limites.",
+    ],
+    "autocontrole": [
+        "Dominar impulsos e escolher a reação certa.",
+        "Manter a compostura sob pressão.",
+        "Agir de forma deliberada, não reativa.",
+    ],
+    "discricao": [
+        "Revelar apenas o necessário e manter o próprio ritmo.",
+        "Operar com presença silenciosa e eficiente.",
+        "Preservar a privacidade e a energia mental.",
+    ],
+    "independencia": [
+        "Sentir-se bem na própria companhia.",
+        "Confiar no próprio julgamento antes de buscar opiniões.",
+        "Construir o próprio caminho com autonomia.",
+    ],
+    "persuasao": [
+        "Comunicar ideias com clareza e impacto.",
+        "Escolher as palavras certas para cada contexto.",
+        "Falar em público com firmeza e segurança.",
+    ],
+    "intuicao": [
+        "Perceber intenções por trás de palavras e gestos.",
+        "Confiar em instintos treinados pela experiência.",
+        "Compreender melhor o que as pessoas sentem e precisam.",
+    ],
+    "coragem": [
+        "Agir apesar do medo, com inteligência.",
+        "Sair da zona de conforto com firmeza.",
+        "Encarar desafios novos sem paralisia.",
+    ],
+    "energia": [
+        "Acordar com mais disposição e motivação.",
+        "Converter vontade em ação consistente.",
+        "Manter a vitalidade ao longo do dia.",
+    ],
+    "produtividade": [
+        "Priorizar o que realmente importa.",
+        "Começar tarefas sem adiar.",
+        "Entregar resultados com qualidade e no prazo.",
+    ],
+    "humor": [
+        "Levar a vida com leveza sem perder a firmeza.",
+        "Criar conexão com as pessoas usando bom humor.",
+        "Rir de si mesmo sem se diminuir.",
+    ],
+    "sabedoria": [
+        "Pensar antes de falar e antes de agir.",
+        "Enxergar o quadro maior em cada situação.",
+        "Aprender com a reflexão e com a experiência.",
+    ],
+    "paciencia": [
+        "Esperar o momento certo sem ansiedade.",
+        "Confiar no processo enquanto os resultados amadurecem.",
+        "Não se apressar em decisões importantes.",
+    ],
+    "ambicao": [
+        "Perseguir metas grandes com trabalho inteligente.",
+        "Criar e reconhecer oportunidades.",
+        "Transformar objetivos em conquistas concretas.",
+    ],
+    "adaptabilidade": [
+        "Ajustar-se rápido a mudanças e ambientes novos.",
+        "Ver mudanças como oportunidades.",
+        "Reinventar-se quando necessário.",
+    ],
+    "resolucao": [
+        "Resolver problemas com rapidez e clareza.",
+        "Investigar até encontrar a causa raiz.",
+        "Encontrar soluções onde outros veem obstáculos.",
+    ],
+    "sono": [
+        "Adormecer com mais facilidade.",
+        "Ter um sono mais profundo e reparador.",
+        "Acordar descansado e disposto.",
+    ],
+    "ansiedade": [
+        "Reduzir a sensação de pressão e preocupação.",
+        "Soltar o que não pode ser controlado.",
+        "Viver o momento presente com mais paz.",
+    ],
+    "fisico": [
+        "Aumentar a motivação para treinar com constância.",
+        "Melhorar a resistência e a recuperação.",
+        "Cuidar do corpo com disciplina.",
+    ],
+    "reflexos": [
+        "Reagir com mais agilidade e precisão.",
+        "Sincronizar mente e corpo em movimento.",
+        "Decidir rápido em situações de pressão.",
+    ],
+}
+
+# Sinais / gatilhos de ativacao mental rapida (ancoras de respiracao e palavra-chave).
+SINAIS = {
+    "analitico": [
+        "Sinal 'Lente Fria': toque o indicador na testa e pense 'padrão' para ativar o modo analítico.",
+        "Comando mental: 'Dividir e resolver' ao iniciar qualquer problema difícil.",
+    ],
+    "frieza": [
+        "Sinal 'Mente de Gelo': inspire 4s, solte em 6s e pense 'cabeça fria'.",
+        "Comando mental: 'Emoção pausada' antes de responder qualquer provocação.",
+    ],
+    "estrategia": [
+        "Sinal 'Tabuleiro': feche os olhos por 3s e visualize três jogadas à frente.",
+        "Comando mental: 'Próximo passo, depois o outro' antes de decidir.",
+    ],
+    "foco": [
+        "Sinal 'Túnel': pressione o polegar e o indicador juntos e pense 'foco total'.",
+        "Comando mental: 'Só isto agora' ao começar uma tarefa.",
+    ],
+    "disciplina": [
+        "Sinal 'Rotina Viva': bata duas vezes na mesa e diga mentalmente 'fazer agora'.",
+        "Comando mental: 'Sem negociar' quando a preguiça aparecer.",
+    ],
+    "confianca": [
+        "Sinal 'Postura Firme': ombros abertos, queixo reto e pense 'eu pertenço aqui'.",
+        "Comando mental: 'Presença' antes de entrar em qualquer ambiente.",
+    ],
+    "carisma": [
+        "Sinal 'Sorriso Calmo': respire fundo, sorria de leve e pense 'presença'.",
+        "Comando mental: 'Escutar e brilhar' ao iniciar uma conversa.",
+    ],
+    "observacao": [
+        "Sinal 'Olhar Largo': relaxe a visão por 3s e perceba três detalhes do ambiente.",
+        "Comando mental: 'Notar antes de falar'.",
+    ],
+    "calma": [
+        "Sinal 'Maré': solte os ombros, inspire 4s, solte 8s e pense 'calma'.",
+        "Comando mental: 'Soltar' ao sentir tensão no corpo.",
+    ],
+    "memoria": [
+        "Sinal 'Arquivo': toque a têmpora e pense 'guardar' ao ler algo importante.",
+        "Comando mental: 'Recordar' antes de uma prova ou conversa chave.",
+    ],
+    "lideranca": [
+        "Sinal 'Comando Sereno': respire fundo, fale devagar e pense 'eu conduzo'.",
+        "Comando mental: 'Responsabilidade' ao assumir uma decisão.",
+    ],
+    "resiliencia": [
+        "Sinal 'Levantar': pressione os pés no chão e pense 'de novo'.",
+        "Comando mental: 'Aprender e seguir' após qualquer erro.",
+    ],
+    "criatividade": [
+        "Sinal 'Faísca': estale os dedos uma vez e pense 'e se...?'.",
+        "Comando mental: 'Conectar' quando precisar de uma ideia nova.",
+    ],
+    "autocontrole": [
+        "Sinal 'Pausa de Três': conte até três respirando antes de responder.",
+        "Comando mental: 'Eu escolho' diante de qualquer impulso.",
+    ],
+    "discricao": [
+        "Sinal 'Sombra Calma': respire em silêncio por 3s e pense 'só o necessário'.",
+        "Comando mental: 'Observar primeiro'.",
+    ],
+    "independencia": [
+        "Sinal 'Raiz': mão no peito e pense 'minha paz vem de dentro'.",
+        "Comando mental: 'Decido por mim' ao precisar escolher.",
+    ],
+    "persuasao": [
+        "Sinal 'Voz Firme': inspire fundo e pense 'clareza' antes de falar.",
+        "Comando mental: 'Dizer o essencial' em reuniões e apresentações.",
+    ],
+    "intuicao": [
+        "Sinal 'Radar': desacelere a respiração e pense 'perceber' ao conversar.",
+        "Comando mental: 'Ouvir o que não foi dito'.",
+    ],
+    "coragem": [
+        "Sinal 'Primeiro Passo': feche o punho, respire e pense 'agora'.",
+        "Comando mental: 'Apesar do medo' antes de agir.",
+    ],
+    "energia": [
+        "Sinal 'Ignição': três respirações rápidas pelo nariz e pense 'acordar'.",
+        "Comando mental: 'Mover' quando a energia cair.",
+    ],
+    "produtividade": [
+        "Sinal 'Lista Zero': escolha uma tarefa e pense 'começar já'.",
+        "Comando mental: 'Primeiro o essencial'.",
+    ],
+    "humor": [
+        "Sinal 'Leveza': sorria de canto e pense 'leve e firme'.",
+        "Comando mental: 'Rir e seguir' diante de pequenos erros.",
+    ],
+    "sabedoria": [
+        "Sinal 'Altura': respire fundo, olhe para o horizonte e pense 'quadro maior'.",
+        "Comando mental: 'Pensar antes' em decisões importantes.",
+    ],
+    "paciencia": [
+        "Sinal 'Relógio Lento': respire em 5s para dentro e 5s para fora e pense 'no tempo certo'.",
+        "Comando mental: 'Confiar no processo'.",
+    ],
+    "ambicao": [
+        "Sinal 'Horizonte': olhe para cima, respire fundo e pense 'meta'.",
+        "Comando mental: 'Construir hoje' ao planejar o dia.",
+    ],
+    "adaptabilidade": [
+        "Sinal 'Água': solte o corpo, respire fundo e pense 'fluir'.",
+        "Comando mental: 'Ajustar' diante de mudanças.",
+    ],
+    "resolucao": [
+        "Sinal 'Raiz do Problema': pense 'qual é a causa?' e respire fundo.",
+        "Comando mental: 'Solução existe' ao travar.",
+    ],
+    "sono": [
+        "Sinal 'Descer': inspire 4s, solte 8s e relaxe uma parte do corpo a cada respiração.",
+        "Comando mental: 'Soltar o dia' ao deitar.",
+    ],
+    "ansiedade": [
+        "Sinal 'Chão': sinta os pés no chão e pense 'estou seguro agora'.",
+        "Comando mental: 'Um momento de cada vez'.",
+    ],
+    "fisico": [
+        "Sinal 'Aquecer': alongue os braços e pense 'corpo forte' antes de treinar.",
+        "Comando mental: 'Constância' quando faltar vontade.",
+    ],
+    "reflexos": [
+        "Sinal 'Alerta Leve': relaxe os ombros, pés firmes e pense 'pronto'.",
+        "Comando mental: 'Perceber e agir'.",
+    ],
+}
+
 # Personagens: nome -> (aliases sem acento, caracteristicas, descricao)
 PERSONAGENS = {
     "Ayanokoji Kiyotaka": (["ayanokoji", "ayanokouji", "kiyotaka"],
@@ -1039,6 +1330,9 @@ PERSONAGENS = {
     "Light Yagami": (["light yagami", "yagami"],
         ["estrategia", "analitico", "carisma", "persuasao", "ambicao", "autocontrole"],
         "a mente estratégica e o carisma de Light Yagami"),
+    "Brian Moser": (["brian moser"],
+        ["frieza", "observacao", "discricao", "autocontrole", "criatividade", "analitico"],
+        "a frieza controlada, a observação e a precisão criativa de Brian Moser"),
     "L Lawliet": (["l lawliet", "lawliet", "ryuzaki"],
         ["analitico", "observacao", "intuicao", "foco", "criatividade", "independencia"],
         "a dedução e a intuição brilhantes de L"),
@@ -1163,6 +1457,8 @@ import wave
 
 NOME = @@NOME_JSON@@
 FRASES = @@FRASES_JSON@@
+BENEFICIOS = @@BENEF_JSON@@
+SINAIS = @@SINAIS_JSON@@
 BASE_HZ = @@BASE@@
 BATIDA_HZ = @@BEAT@@
 MINUTOS = @@MIN@@
@@ -1265,8 +1561,39 @@ def aplicar_fade(saida, total, segundos=4):
             saida[b] = int(saida[b] * g)
 
 
+def escrever_relatorio():
+    caminho = SAIDA.replace(".wav", ".txt")
+    linhas = []
+    linhas.append("SKYNET EVOLUTION - RELATORIO DO SUBLIMINAL")
+    linhas.append("=" * 60)
+    linhas.append("")
+    linhas.append("1) NOME DO ARQUIVO")
+    linhas.append("   Audio: " + SAIDA)
+    linhas.append("   Relatorio: " + caminho)
+    linhas.append("   Arquetipo: " + NOME)
+    linhas.append("   Duracao: %d minutos | Binaural: base %s Hz, batida %s Hz" % (MINUTOS, BASE_HZ, BATIDA_HZ))
+    linhas.append("")
+    linhas.append("2) AFIRMACOES")
+    for i, frase in enumerate(FRASES, 1):
+        linhas.append("   %02d. %s" % (i, frase))
+    linhas.append("")
+    linhas.append("3) BENEFICIOS ABSORVIDOS")
+    for i, item in enumerate(BENEFICIOS, 1):
+        linhas.append("   %02d. %s" % (i, item))
+    linhas.append("")
+    linhas.append("4) SINAIS / GATILHOS DE ATIVACAO")
+    for i, item in enumerate(SINAIS, 1):
+        linhas.append("   %02d. %s" % (i, item))
+    linhas.append("")
+    linhas.append("Uso: ouca com fones de ouvido, em volume baixo, de forma regular.")
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write("\n".join(linhas) + "\n")
+    print("Relatorio gerado: %s" % caminho)
+
+
 def montar():
     total = int(MINUTOS * 60 * SR)
+    escrever_relatorio()
     print("Gerando faixa binaural (%.1f Hz de batida)..." % BATIDA_HZ)
     tab = tabela_tom()
     reps = (total * 2) // len(tab) + 1
@@ -1313,8 +1640,6 @@ def montar():
         w.setsampwidth(2)
         w.setframerate(SR)
         w.writeframes(saida.tobytes())
-    with open(SAIDA.replace(".wav", ".txt"), "w", encoding="utf-8") as f:
-        f.write(NOME + "\n\n" + "\n".join(FRASES) + "\n")
     print("Pronto: %s (%d min). Use fones de ouvido." % (SAIDA, MINUTOS))
     print("Dica: termux-media-player play %s" % SAIDA)
 
@@ -1393,6 +1718,58 @@ def _frases_genericas(alvo):
     ]
 
 
+def _montar_lista(biblioteca, tracos, limite):
+    listas = [biblioteca[t] for t in tracos if t in biblioteca]
+    itens, vistos, i = [], set(), 0
+    while len(itens) < limite and any(i < len(l) for l in listas):
+        for l in listas:
+            if i < len(l) and l[i] not in vistos and len(itens) < limite:
+                vistos.add(l[i])
+                itens.append(l[i])
+        i += 1
+    return itens
+
+
+def _montar_beneficios(tracos, nome_p, descr, limite=14):
+    itens = _montar_lista(BENEFICIOS, tracos, limite)
+    if nome_p:
+        itens.insert(0, "Absorver %s como arquétipo de referência, adaptado ao seu próprio caminho." % descr)
+    return itens
+
+
+def _montar_sinais(tracos, nome_p, limite=10):
+    itens = _montar_lista(SINAIS, tracos, limite)
+    nome = nome_p or "o arquétipo"
+    itens.insert(
+        0,
+        "Sinal mestre 'Protocolo %s': inspire 4s, segure 2s, solte 6s e repita mentalmente "
+        "a palavra-chave do arquétipo para ativar o estado desejado." % nome,
+    )
+    return itens
+
+
+def _beneficios_genericos(alvo):
+    base = re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:60] or "o que deseja"
+    return [
+        "Desenvolver %s de forma consistente, dia após dia." % base,
+        "Ganhar clareza mental e foco para evoluir em %s." % base,
+        "Construir hábitos sólidos que sustentam %s." % base,
+        "Aumentar a confiança na própria capacidade em %s." % base,
+        "Manter a mente fria e estratégica ao praticar %s." % base,
+        "Transformar %s em parte natural da sua identidade." % base,
+    ]
+
+
+def _sinais_genericos(alvo):
+    base = re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:40] or "meu objetivo"
+    return [
+        "Sinal mestre 'Protocolo Foco': inspire 4s, segure 2s, solte 6s e pense '%s'." % base,
+        "Sinal 'Âncora': pressione polegar e indicador juntos e pense 'agora' antes de agir.",
+        "Comando mental: 'Um passo de cada vez' ao sentir dispersão.",
+        "Comando mental: 'Mente fria, decisão clara' antes de qualquer escolha importante.",
+    ]
+
+
 def _consultar_claude(alvo):
     """Usa a API da Anthropic (se houver chave) para alvos fora da biblioteca."""
     chave = (ANTHROPIC_API_KEY or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
@@ -1400,10 +1777,14 @@ def _consultar_claude(alvo):
         return None
     pedido = (
         "Responda SOMENTE com JSON no formato "
-        '{"descricao": "frase curta", "afirmacoes": ["...", "..."]}. '
+        '{"descricao": "frase curta", "afirmacoes": ["...", "..."], '
+        '"beneficios": ["...", "..."], "sinais": ["...", "..."]}. '
         "Escreva de 14 a 20 afirmações em português do Brasil, na primeira pessoa e no presente, "
         "positivas, sobre as qualidades de mentalidade e caráter de: " + alvo[:80] + ". "
-        "Sem violência, sem autolesão, sem desprezo por outras pessoas."
+        "Inclua também de 6 a 10 benefícios (metas e transformações, começando com verbo no infinitivo) "
+        "e de 4 a 6 sinais de ativação (âncoras de respiração e palavra-chave para ativar o estado mental). "
+        "Estilo frio, estratégico e focado. "
+        "Sem violência, sem autolesão, sem desprezo ou manipulação de outras pessoas."
     )
     corpo = json.dumps(
         {"model": ANTHROPIC_MODELO, "max_tokens": 1000, "messages": [{"role": "user", "content": pedido}]}
@@ -1428,7 +1809,11 @@ def _consultar_claude(alvo):
         frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:24]
         if len(frases) < 4:
             return None
-        return str(obj.get("descricao", ""))[:120], frases
+        beneficios = [str(b).strip() for b in obj.get("beneficios", []) if str(b).strip()]
+        beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b)) and len(b) < 220][:12]
+        sinais = [str(s).strip() for s in obj.get("sinais", []) if str(s).strip()]
+        sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s)) and len(s) < 220][:8]
+        return str(obj.get("descricao", ""))[:120], frases, beneficios, sinais
     except (urllib.error.URLError, ValueError, OSError, TimeoutError):
         return None
     except Exception:
@@ -1453,18 +1838,28 @@ def gerar_subliminal(texto):
     fonte = "biblioteca"
     if tracos:
         frases = _montar_frases(tracos, nome_p, descr)
+        beneficios = _montar_beneficios(tracos, nome_p, descr)
+        sinais = _montar_sinais(tracos, nome_p)
     else:
         extra = _consultar_claude(alvo)
         if extra:
-            descr2, frases = extra
+            descr2, frases, beneficios, sinais = extra
             fonte = "api"
             nome_p = alvo.title()
             if descr2:
                 frases.insert(0, "Eu incorporo %s na minha vida." % descr2.rstrip("."))
+            if not beneficios:
+                beneficios = _beneficios_genericos(alvo)
+            if not sinais:
+                sinais = _sinais_genericos(alvo)
         else:
             frases = _frases_genericas(alvo)
+            beneficios = _beneficios_genericos(alvo)
+            sinais = _sinais_genericos(alvo)
             fonte = "generico"
     frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f))]
+    beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b))]
+    sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s))]
     faixas = Counter(TRACOS[t]["faixa"] for t in tracos if t in TRACOS)
     faixa = faixas.most_common(1)[0][0] if faixas else "alpha"
     base_hz, batida = FAIXAS[faixa]
@@ -1474,13 +1869,19 @@ def gerar_subliminal(texto):
     corpo = (
         SUBL_TEMPLATE.replace("@@NOME_JSON@@", json.dumps(nome_exibido, ensure_ascii=False))
         .replace("@@FRASES_JSON@@", json.dumps(frases, ensure_ascii=False, indent=4))
+        .replace("@@BENEF_JSON@@", json.dumps(beneficios, ensure_ascii=False, indent=4))
+        .replace("@@SINAIS_JSON@@", json.dumps(sinais, ensure_ascii=False, indent=4))
         .replace("@@BASE@@", str(base_hz))
         .replace("@@BEAT@@", str(batida))
         .replace("@@MIN@@", "60")
         .replace("@@SLUG@@", slug)
         .rstrip("\n")
     )
-    script = "cat > %s << 'SKYEOF'\n%s\nSKYEOF\npython3 %s" % (arquivo, corpo, arquivo)
+    script = "cat > %s << 'SKYEOF'\n%s\nSKYEOF\npython3 %s\nmv *.wav *.txt /sdcard/Download/" % (
+        arquivo,
+        corpo,
+        arquivo,
+    )
     return {
         "resposta": script,
         "meta": {
@@ -1491,6 +1892,8 @@ def gerar_subliminal(texto):
             "batida_hz": batida,
             "fonte": fonte,
             "afirmacoes": len(frases),
+            "beneficios": len(beneficios),
+            "sinais": len(sinais),
             "arquivo": arquivo,
         },
     }
