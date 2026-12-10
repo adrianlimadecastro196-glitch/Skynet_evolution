@@ -17,6 +17,12 @@ NOVO - Gerador de subliminal / binaural (Termux):
   No chat do painel (ou msg=modo=geral;texto=...) peca por exemplo:
     faca um subliminal para ser Ayanokoji Kiyotaka
     faca um audio subliminal para ter inteligencia analitica fria
+  AMPLO ENTENDIMENTO: tambem entende pedidos sem a palavra "subliminal":
+    faca um script/codigo sobre Ayanokoji Kiyotaka
+    faca um codigo para ser Ayanokoji
+    faca um codigo sobre inteligencia fria e analitica
+    quero 15 afirmacoes sobre foco e disciplina
+  Um numero antes de "afirmacoes"/"frases" define a quantidade (5 a 48).
   A resposta e um bloco que COMECA com "cat > arquivo.py << 'SKYEOF'" e TERMINA com
   "python3 arquivo.py" seguido de "mv *.wav *.txt /sdcard/Download/".
   O script gera o audio de 1 hora (.wav) e o relatorio (.txt) com pilares de
@@ -652,6 +658,43 @@ SUBL_FILLER = {
     "subliminar", "frequencia", "frequencias", "por", "favor", "pfv",
 }
 
+# ---------------------------------------------------------------------------
+# AMPLO ENTENDIMENTO (NOVO)
+# Reconhece pedidos de subliminal mesmo sem a palavra "subliminal", como:
+#   "faca um script/codigo sobre Ayanokoji Kiyotaka"
+#   "faca um codigo para ser Ayanokoji"
+#   "faca um codigo sobre inteligencia fria e analitica"
+#   "quero 15 afirmacoes sobre foco"
+# ---------------------------------------------------------------------------
+SUBL_FILLER_EXTRA = {
+    "codigo", "codigos", "script", "scripts", "programa", "programas", "arquivo",
+    "py", "python", "termux", "audios", "faixa", "gerador", "faz", "fazer",
+    "gerar", "criar", "manda", "mande", "monta", "monte", "montar", "ai", "ae",
+    "pode", "poderia", "consegue", "voce", "vc", "mano", "irmao", "mim", "pro",
+    "pros", "pras", "frases", "frase", "mantra", "mantras", "mentalidade",
+    "baseado", "baseada", "inspirado", "inspirada", "virar", "algo", "isso",
+    "tipo", "ao", "aos", "pelo", "pela", "novo", "nova", "completo", "completa",
+    "transformar", "parecido", "parecida", "agora", "blz", "pls", "please",
+}
+SUBL_FILLER_TODOS = SUBL_FILLER | SUBL_FILLER_EXTRA
+
+PEDIDO_FORTE_RE = re.compile(r"(?<![a-z])(afirmac\w*|mantras?|reprogram\w*|autossugest\w*)")
+PEDIDO_RE = re.compile(
+    r"(?<![a-z])(codigos?|scripts?|programas?|arquivo|audios?|faixa|gerador|"
+    r"python|termux)(?![a-z])"
+)
+IDENTIDADE_RE = re.compile(
+    r"(?<![a-z])(para ser|pra ser|quero ser|de ser|para ter|pra ter|quero ter|"
+    r"para ficar|pra ficar|para virar|pra virar|me tornar|me transformar|virar|"
+    r"igual (a|ao|o)|como (o|a)|parecido com|mentalidade d\w*)(?![a-z])"
+)
+IDENTIDADE_FORTE_RE = re.compile(
+    r"(?<![a-z])(para ser|pra ser|quero ser|me tornar|me transformar|"
+    r"para virar|pra virar)(?![a-z])"
+)
+SOBRE_RE = re.compile(r"(?<![a-z])(sobre|baseado|baseada|inspirado|inspirada)(?![a-z])")
+QTD_RE = re.compile(r"(?<!\d)(\d{1,3})\s*(afirma\w*|frases?)", re.I)
+
 
 def sem_acento(texto):
     n = unicodedata.normalize("NFKD", texto or "")
@@ -670,15 +713,63 @@ from skynet_biblioteca import (
 )
 
 
-def _extrair_alvo(texto):
-    na = sem_acento(texto)
-    m = SUBL_GATILHO_RE.search(na)
+def _normalizar_pedido(texto):
+    """Troca separadores como / \\ | por espaco (mantem o mesmo tamanho)."""
+    return re.sub(r"[/\\|]", " ", texto or "")
+
+
+def pedido_subliminal(texto):
+    """NOVO: decide se a mensagem e um pedido de subliminal (amplo entendimento)."""
+    na = sem_acento(_normalizar_pedido(texto))
+    if not na.strip():
+        return False
+    if SUBL_GATILHO_RE.search(na) or PEDIDO_FORTE_RE.search(na):
+        return True
+    nome_p, _, tracos = _resolver_perfil(na)
+    pedido = bool(PEDIDO_RE.search(na))
+    identidade = bool(IDENTIDADE_RE.search(na))
+    if nome_p and (pedido or identidade):
+        return True
+    if tracos and pedido and (identidade or SOBRE_RE.search(na)):
+        return True
+    if pedido and IDENTIDADE_FORTE_RE.search(na):
+        return True
+    return False
+
+
+def _extrair_qtd(texto):
+    """NOVO: '15 afirmacoes' -> 15 (entre 5 e 48). Sem numero -> None."""
+    m = QTD_RE.search(sem_acento(texto))
     if not m:
-        return ""
-    resto = texto[m.end():] if len(na) == len(texto) else na[m.end():]
-    palavras = resto.split()
-    while palavras and sem_acento(palavras[0].strip("\"'.,!?:")) in SUBL_FILLER:
+        return None
+    return max(5, min(48, int(m.group(1))))
+
+
+def _limpar_bordas(palavras):
+    while palavras and sem_acento(palavras[0].strip("\"'.,!?:")) in SUBL_FILLER_TODOS:
         palavras.pop(0)
+    while palavras and sem_acento(palavras[-1].strip("\"'.,!?:")) in SUBL_FILLER_TODOS:
+        palavras.pop()
+    return palavras
+
+
+def _extrair_alvo(texto):
+    texto = _normalizar_pedido(QTD_RE.sub(" ", texto or ""))
+    na = sem_acento(texto)
+    mesma = len(na) == len(texto)
+    m = SUBL_GATILHO_RE.search(na)
+    if m:
+        ini = m.end()
+    else:
+        # NOVO: sem a palavra "subliminal", comeca depois de "codigo",
+        # "script", "afirmacoes"... ou do inicio da frase.
+        achados = [r.search(na) for r in (PEDIDO_FORTE_RE, PEDIDO_RE)]
+        achados = [a for a in achados if a]
+        ini = min(achados, key=lambda a: a.start()).end() if achados else 0
+    resto = texto[ini:] if mesma else na[ini:]
+    palavras = _limpar_bordas(resto.split())
+    if not palavras and ini:
+        palavras = _limpar_bordas((texto if mesma else na).split())
     alvo = " ".join(palavras).strip(" \"'.,!?:")
     return alvo[:80]
 
@@ -719,6 +810,8 @@ def _montar_frases(tracos, nome_p, descr, limite=30):
                 vistos.add(l[i])
                 frases.append(l[i])
         i += 1
+    # NOVO: embaralha (sem repetir) a cada pedido
+    random.Random(time.time_ns()).shuffle(frases)
     if nome_p:
         frases.insert(0, "Eu incorporo %s na minha vida." % descr)
         frases.insert(1, "Eu cultivo as qualidades de %s do meu jeito." % nome_p)
@@ -811,16 +904,18 @@ def _sinais_genericos(alvo):
     ]
 
 
-def _consultar_claude(alvo):
+def _consultar_claude(alvo, qtd=None):
     """Usa a API da Anthropic (se houver chave) para alvos fora da biblioteca."""
     chave = (ANTHROPIC_API_KEY or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
     if not chave:
         return None
+    quantas = ("exatamente %d" % qtd) if qtd else "de 14 a 20"
     pedido = (
         "Responda SOMENTE com JSON no formato "
         '{"descricao": "frase curta", "afirmacoes": ["...", "..."], '
         '"beneficios": ["...", "..."], "sinais": ["...", "..."]}. '
-        "Escreva de 14 a 20 afirmações em português do Brasil, na primeira pessoa e no presente, "
+        "Escreva " + quantas + " afirmações diferentes entre si, em português do Brasil, "
+        "na primeira pessoa e no presente, "
         "positivas, sobre as qualidades de mentalidade e caráter de: " + alvo[:80] + ". "
         "Inclua também de 6 a 10 benefícios (metas e transformações, começando com verbo no infinitivo) "
         "e de 4 a 6 sinais de ativação (âncoras de respiração e palavra-chave para ativar o estado mental). "
@@ -828,7 +923,7 @@ def _consultar_claude(alvo):
         "Sem violência, sem autolesão, sem desprezo ou manipulação de outras pessoas."
     )
     corpo = json.dumps(
-        {"model": ANTHROPIC_MODELO, "max_tokens": 1000, "messages": [{"role": "user", "content": pedido}]}
+        {"model": ANTHROPIC_MODELO, "max_tokens": 2000, "messages": [{"role": "user", "content": pedido}]}
     ).encode("utf-8")
     req = urllib.request.Request(
         ANTHROPIC_URL,
@@ -847,9 +942,11 @@ def _consultar_claude(alvo):
         ini, fim = texto.find("{"), texto.rfind("}")
         obj = json.loads(texto[ini:fim + 1])
         frases = [str(f).strip() for f in obj.get("afirmacoes", []) if str(f).strip()]
-        frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:24]
+        frases = list(dict.fromkeys(frases))
+        frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:max(24, qtd or 0)]
         if len(frases) < 4:
             return None
+        random.Random(time.time_ns()).shuffle(frases)
         beneficios = [str(b).strip() for b in obj.get("beneficios", []) if str(b).strip()]
         beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b)) and len(b) < 220][:12]
         sinais = [str(s).strip() for s in obj.get("sinais", []) if str(s).strip()]
@@ -866,7 +963,8 @@ def gerar_subliminal(texto):
     if not alvo:
         return {
             "resposta": "Diga para quem ou para qual característica. Exemplo: faça um subliminal para ser "
-            "Ayanokoji Kiyotaka  |  faça um áudio subliminal para ter inteligência analítica fria.",
+            "Ayanokoji Kiyotaka  |  faça um código sobre inteligência fria e analítica  |  "
+            "quero 15 afirmações sobre foco.",
             "meta": {"ok": False},
         }
     if BLOQUEIO_RE.search(sem_acento(texto)):
@@ -875,26 +973,33 @@ def gerar_subliminal(texto):
             "Peça um subliminal de outra característica, como foco, calma ou disciplina.",
             "meta": {"ok": False, "bloqueado": True},
         }
+    qtd = _extrair_qtd(texto)  # NOVO: quantidade pedida (ex.: 15 afirmacoes)
     nome_p, descr, tracos = _resolver_perfil(alvo)
     fonte = "biblioteca"
     if tracos:
-        frases = _montar_frases(tracos, nome_p, descr)
+        if qtd:
+            frases = _montar_frases(tracos, nome_p, descr, limite=max(1, qtd - (2 if nome_p else 0)))
+        else:
+            frases = _montar_frases(tracos, nome_p, descr)
         pilares = _montar_pilares(tracos, nome_p, descr)
         sinais = _montar_sinais(tracos, nome_p)
     else:
-        extra = _consultar_claude(alvo)
+        extra = _consultar_claude(alvo, qtd)
         if extra:
             descr2, frases, beneficios, sinais = extra
             fonte = "api"
             nome_p = alvo.title()
             if descr2:
                 frases.insert(0, "Eu incorporo %s na minha vida." % descr2.rstrip("."))
+            if qtd:
+                frases = frases[:qtd]
             if not beneficios:
                 beneficios = _beneficios_genericos(alvo)
             if not sinais:
                 sinais = _sinais_genericos(alvo)
         else:
             frases = _frases_genericas(alvo)
+            random.Random(time.time_ns()).shuffle(frases)
             beneficios = _beneficios_genericos(alvo)
             sinais = _sinais_genericos(alvo)
             fonte = "generico"
@@ -959,7 +1064,7 @@ def _inteiro(texto):
 
 def normalizar_modo(valor, texto):
     for fonte in ((valor or "").lower(), (texto or "").lower()):
-        if SUBL_GATILHO_RE.search(sem_acento(fonte)):
+        if pedido_subliminal(fonte):  # NOVO: amplo entendimento
             return "subliminal"
         if "re4" in fonte or "resident evil 4" in fonte:
             return "re4"
