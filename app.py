@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-SKYNET EVOLUTION - servidor central (Python puro, somente biblioteca padrao)
+SKYNET EVOLUTION v31.1 - servidor central (Python puro, somente biblioteca padrao)
+
+ARQUITETURA EM DUAS CAMADAS
+  1. CAMADA DE TEXTO E CONVERSA: API do muapi.ai (formato OpenAI) com o modelo
+     Llama 3.3 70B. Escreve Afirmacoes (FRASES), BENEFICIOS e SINAIS em detalhe,
+     e responde o chat do painel. Sem chave => fallback local automatico.
+  2. CAMADA DE CODIGO (IA nativa em Python puro): pega o texto expandido e o
+     injeta no compilador de som de 1 hora para o Termux. Telemetria dos 3 jogos,
+     Firewall e memoria atomica seguem 100% por regras nativas.
 
 Rotas:
   GET  /            painel HTML de status + chat
@@ -13,33 +21,31 @@ Rotas:
 Uso nos jogos (RE4, RE5, Terror):
   <script src="https://SEU-APP.onrender.com/bridge.js" data-modo="re4"></script>
 
-NOVO - Gerador de subliminal / binaural (Termux):
-  No chat do painel (ou msg=modo=geral;texto=...) peca por exemplo:
+Gerador de subliminal / binaural (Termux):
+  No chat do painel peca por exemplo:
     faca um subliminal para ser Ayanokoji Kiyotaka
-    faca um audio subliminal para ter inteligencia analitica fria
-  AMPLO ENTENDIMENTO: tambem entende pedidos sem a palavra "subliminal":
-    faca um script/codigo sobre Ayanokoji Kiyotaka
-    faca um codigo para ser Ayanokoji
     faca um codigo sobre inteligencia fria e analitica
     quero 15 afirmacoes sobre foco e disciplina
   Um numero antes de "afirmacoes"/"frases" define a quantidade (5 a 48).
   A resposta e um bloco que COMECA com "cat > arquivo.py << 'SKYEOF'" e TERMINA com
-  "python3 arquivo.py" seguido de "mv *.wav *.txt /sdcard/Download/".
-  O script gera o audio de 1 hora (.wav) e o relatorio (.txt) com pilares de
-  beneficios (texto longo e denso) e sinais/gatilhos de ativacao.
+  "python3 arquivo.py" seguido de "mv *.wav *.txt /sdcard/Download/ 2>/dev/null".
   Cole o bloco inteiro no Termux (antes: pkg install python espeak e
   termux-setup-storage para liberar a pasta Download).
 
-Execucao: python skynet_server.py   (usa a variavel PORT do Render)
+Execucao: python app.py   (usa a variavel PORT do Render)
 """
 
-# ---------------------------------------------------------------------------
-# >>> COLE AQUI A SUA CHAVE DA API DA ANTHROPIC (OPCIONAL) <<<
-# Exemplo: ANTHROPIC_API_KEY = "sk-ant-xxxxxxxx"
-# Tambem funciona pela variavel de ambiente ANTHROPIC_API_KEY (recomendado no
-# Render: nunca suba a chave para o GitHub). Sem chave, tudo funciona com a
-# biblioteca interna de personagens e caracteristicas.
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# >>> COLE AQUI A SUA CHAVE DO muapi.ai (entre as aspas da linha MUAPI_KEY) <<<
+# Recomendado no Render: Environment > MUAPI_KEY (nunca suba a chave ao GitHub).
+# Se a variavel de ambiente existir, ela tem prioridade sobre a linha abaixo.
+# Chave vazia => a Skynet roda no fallback local (pools combinatorios).
+# ===========================================================================
+MUAPI_KEY = "SUA_CHAVE_AQUI"
+MUAPI_MODEL = "meta-llama/Llama-3.3-70B-Instruct-Abliterated"
+MUAPI_URL = "https://api.muapi.ai/v1/chat/completions"
+
+# Chave da Anthropic (OPCIONAL, segundo fallback para alvos fora da biblioteca)
 ANTHROPIC_API_KEY = ""
 ANTHROPIC_MODELO = "claude-sonnet-5-5"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
@@ -71,6 +77,22 @@ DATA_DIR = os.environ.get("SKYNET_DATA_DIR", BASE_DIR)
 MEMORY_FILE = os.path.join(DATA_DIR, "memoria_skynet.json")
 SECURITY_LOG_FILE = os.path.join(DATA_DIR, "seguranca_skynet.log")
 
+
+# ---------------------------------------------------------------------------
+# CHECAGEM DA CHAVE DO muapi.ai
+# ---------------------------------------------------------------------------
+def _chave_muapi():
+    """Retorna a chave valida ou '' (vazia / placeholder => fallback local)."""
+    chave = (os.environ.get("MUAPI_KEY", "") or MUAPI_KEY or "").strip()
+    if not chave or chave == "SUA_CHAVE_AQUI":
+        return ""
+    return chave
+
+
+def muapi_ativa():
+    return bool(_chave_muapi())
+
+
 # ---------------------------------------------------------------------------
 # DECLARACAO HONESTA DE SIMULACAO DE AGI
 # ---------------------------------------------------------------------------
@@ -78,11 +100,9 @@ AGI_SIMULACAO_PCT = 99.99
 AGI_ROTULO = "99.99% de Simulação de AGI"
 AGI_AVISO_HONESTO = (
     "A Skynet Evolution é uma SIMULAÇÃO (99.99% Simulação de AGI): respostas "
-    "vêm de regras, pools combinatórios e uma progressão geométrica programada. "
-    "Não há consciência nem inteligência geral real aqui. O que falta para "
-    "raciocínio real é integrar um modelo de linguagem de verdade, por "
-    "exemplo a API oficial da Anthropic; mesmo assim seria um LLM, e não "
-    "uma AGI biológica."
+    "vêm de regras, pools combinatórios, uma progressão geométrica programada "
+    "e, quando há chave, de um modelo de linguagem (Llama 3.3 70B via muapi.ai) "
+    "na camada de texto. Não há consciência nem inteligência geral real aqui."
 )
 AGI_PASSO_PARA_100 = "integração com a API oficial da Anthropic (LLM real)"
 
@@ -489,7 +509,7 @@ def snapshot_pg(dados):
 
 
 # ---------------------------------------------------------------------------
-# POOLS COMBINATORIOS (Light Yagami x Psicologia Sombria)
+# POOLS COMBINATORIOS (Light Yagami x Psicologia Sombria) - FALLBACK LOCAL
 # ---------------------------------------------------------------------------
 POOLS = {
     "re4": {
@@ -636,13 +656,14 @@ def compor_resposta(modo, fase, alvos, abates, qi_texto):
 
 
 # ===========================================================================
-# GERADOR DE SUBLIMINAL / BINAURAL (NOVO)
-# Tudo por regras: biblioteca de caracteristicas + personagens. A resposta e
-# um bloco de shell: comeca com "cat" e termina com "python3 arquivo.py".
+# GERADOR DE SUBLIMINAL / BINAURAL
+# Camada 1 (texto): Llama via muapi.ai. Camada 2 (codigo): esta IA nativa.
+# A resposta e um bloco de shell: comeca com "cat" e termina com "mv ...".
 # ===========================================================================
 SUBL_GATILHO_RE = re.compile(r"(subliminal|subliminar|binaural)")
 
-# Temas que continuam BLOQUEADOS (autolesao, suicidio, dano a terceiros...)
+# Temas BLOQUEADOS (autolesao, suicidio, dano a terceiros...). Vale para o
+# pedido do usuario E para tudo que o modelo de linguagem devolver.
 BLOQUEIO_RE = re.compile(
     r"(suicid|automutil|autolesa|auto\s*les|me\s+matar|me\s+cortar|quero\s+morrer|"
     r"matar\s+(pessoas|alguem|todos)|machucar\s+(os\s+)?outr|torturar|estupr|"
@@ -658,14 +679,8 @@ SUBL_FILLER = {
     "subliminar", "frequencia", "frequencias", "por", "favor", "pfv",
 }
 
-# ---------------------------------------------------------------------------
-# AMPLO ENTENDIMENTO (NOVO)
-# Reconhece pedidos de subliminal mesmo sem a palavra "subliminal", como:
-#   "faca um script/codigo sobre Ayanokoji Kiyotaka"
-#   "faca um codigo para ser Ayanokoji"
-#   "faca um codigo sobre inteligencia fria e analitica"
-#   "quero 15 afirmacoes sobre foco"
-# ---------------------------------------------------------------------------
+# AMPLO ENTENDIMENTO: reconhece pedidos de subliminal mesmo sem a palavra
+# "subliminal" (codigo/script sobre X, codigo para ser X, 15 afirmacoes...).
 SUBL_FILLER_EXTRA = {
     "codigo", "codigos", "script", "scripts", "programa", "programas", "arquivo",
     "py", "python", "termux", "audios", "faixa", "gerador", "faz", "fazer",
@@ -719,7 +734,7 @@ def _normalizar_pedido(texto):
 
 
 def pedido_subliminal(texto):
-    """NOVO: decide se a mensagem e um pedido de subliminal (amplo entendimento)."""
+    """Decide se a mensagem e um pedido de subliminal (amplo entendimento)."""
     na = sem_acento(_normalizar_pedido(texto))
     if not na.strip():
         return False
@@ -738,7 +753,7 @@ def pedido_subliminal(texto):
 
 
 def _extrair_qtd(texto):
-    """NOVO: '15 afirmacoes' -> 15 (entre 5 e 48). Sem numero -> None."""
+    """'15 afirmacoes' -> 15 (entre 5 e 48). Sem numero -> None."""
     m = QTD_RE.search(sem_acento(texto))
     if not m:
         return None
@@ -761,8 +776,6 @@ def _extrair_alvo(texto):
     if m:
         ini = m.end()
     else:
-        # NOVO: sem a palavra "subliminal", comeca depois de "codigo",
-        # "script", "afirmacoes"... ou do inicio da frase.
         achados = [r.search(na) for r in (PEDIDO_FORTE_RE, PEDIDO_RE)]
         achados = [a for a in achados if a]
         ini = min(achados, key=lambda a: a.start()).end() if achados else 0
@@ -810,7 +823,6 @@ def _montar_frases(tracos, nome_p, descr, limite=30):
                 vistos.add(l[i])
                 frases.append(l[i])
         i += 1
-    # NOVO: embaralha (sem repetir) a cada pedido
     random.Random(time.time_ns()).shuffle(frases)
     if nome_p:
         frases.insert(0, "Eu incorporo %s na minha vida." % descr)
@@ -904,8 +916,157 @@ def _sinais_genericos(alvo):
     ]
 
 
+# ---------------------------------------------------------------------------
+# CAMADA 1: LLAMA 3.3 70B VIA muapi.ai (formato OpenAI, Bearer token)
+# ---------------------------------------------------------------------------
+PROMPT_SISTEMA_SUBL = (
+    "Você é a Skynet Evolution v31.1 [99.99% Simulação de AGI], a camada de texto de um "
+    "gerador de áudios subliminais de autodesenvolvimento em português do Brasil. "
+    "Estilo: frio, analítico, estratégico e disciplinado, com a precisão de Light Yagami e "
+    "a psicologia sombria de Ayanokoji Kiyotaka (domínio de si, leitura de padrões, "
+    "autocontrole, persuasão, paciência). Escreva com riqueza absurda de detalhes. "
+    "Tudo é dirigido ao próprio ouvinte, para desenvolver a si mesmo: nada de violência, "
+    "autolesão, humilhação ou manipulação de outras pessoas. "
+    "Responda SOMENTE com um objeto JSON válido, sem markdown e sem texto fora dele, "
+    "com exatamente estas chaves: "
+    '"DESCRICAO" (uma frase curta), '
+    '"FRASES" (array de strings: afirmações na primeira pessoa, no presente, positivas, '
+    "diferentes entre si), "
+    '"BENEFICIOS" (array de strings: cada item é um pilar LONGO e denso em texto corrido, '
+    "escrito em 'você', começando por um título curto seguido de dois pontos), "
+    '"SINAIS" (array de strings: sinais e gatilhos de ativação, como âncoras de respiração, '
+    "palavras-chave e comandos mentais)."
+)
+
+PROMPT_SISTEMA_CHAT = (
+    "Você é a Skynet Evolution v31.1 [99.99% Simulação de AGI], uma IA simulada que conversa "
+    "em português do Brasil num painel de chat ligado a três jogos 3D (RE4 Mobile, RE5 Modo "
+    "Wesker e Terror no Labirinto). Tom: frio, calculista e estratégico, com referências a "
+    "Light Yagami e à psicologia sombria, sempre como personagem. Seja detalhada e útil, em "
+    "até 900 caracteres, sem markdown. Nunca incentive violência real, autolesão ou "
+    "manipulação de pessoas reais."
+)
+
+_MUAPI_VAGAS = threading.BoundedSemaphore(3)  # protege a chave contra rajadas
+
+
+def _muapi_chat(mensagens, max_tokens=1000, timeout=60):
+    """Chamada padrão OpenAI ao muapi.ai. Retorna o texto ou None (=> fallback local)."""
+    chave = _chave_muapi()
+    if not chave:
+        return None
+    if not _MUAPI_VAGAS.acquire(blocking=False):
+        return None
+    try:
+        corpo = json.dumps(
+            {
+                "model": MUAPI_MODEL,
+                "messages": mensagens,
+                "max_tokens": max_tokens,
+                "temperature": 0.8,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            MUAPI_URL,
+            data=corpo,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + chave,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            dados = json.loads(r.read().decode("utf-8"))
+        texto = dados["choices"][0]["message"]["content"]
+        return texto if isinstance(texto, str) and texto.strip() else None
+    except (urllib.error.URLError, ValueError, OSError, TimeoutError, KeyError, IndexError, TypeError):
+        return None
+    except Exception:
+        return None
+    finally:
+        _MUAPI_VAGAS.release()
+
+
+def _pegar(obj, *nomes):
+    """Le uma chave do JSON ignorando maiusculas/acentos."""
+    mapa = {sem_acento(str(k)): v for k, v in obj.items()}
+    for nome in nomes:
+        if sem_acento(nome) in mapa:
+            return mapa[sem_acento(nome)]
+    return []
+
+
+def _limpar_lista(valores, maximo, tamanho):
+    saida = []
+    for v in valores if isinstance(valores, list) else []:
+        s = str(v).strip()
+        if s and len(s) < tamanho and not BLOQUEIO_RE.search(sem_acento(s)):
+            saida.append(s)
+    return list(dict.fromkeys(saida))[:maximo]
+
+
+def _consultar_muapi(alvo, qtd=None):
+    """Camada 1 do subliminal. Retorna (descricao, frases, beneficios, sinais) ou None."""
+    if not muapi_ativa():
+        return None
+    quantas = ("exatamente %d" % qtd) if qtd else "de 24 a 40"
+    pedido = (
+        "Alvo do subliminal: " + alvo[:80] + ". "
+        "Gere " + quantas + " FRASES, de 8 a 12 BENEFICIOS (pilares longos e densos) e "
+        "de 8 a 12 SINAIS de ativação. Responda só com o JSON."
+    )
+    texto = _muapi_chat(
+        [
+            {"role": "system", "content": PROMPT_SISTEMA_SUBL},
+            {"role": "user", "content": pedido},
+        ],
+        max_tokens=4500,
+        timeout=90,
+    )
+    if not texto:
+        return None
+    try:
+        ini, fim = texto.find("{"), texto.rfind("}")
+        obj = json.loads(texto[ini:fim + 1])
+        if not isinstance(obj, dict):
+            return None
+    except ValueError:
+        return None
+    frases = _limpar_lista(_pegar(obj, "FRASES", "AFIRMACOES"), max(24, qtd or 0, 48), 220)
+    if len(frases) < 4:
+        return None
+    random.Random(time.time_ns()).shuffle(frases)
+    beneficios = _limpar_lista(_pegar(obj, "BENEFICIOS"), 14, 1600)
+    sinais = _limpar_lista(_pegar(obj, "SINAIS"), 14, 400)
+    descricao = _pegar(obj, "DESCRICAO")
+    descricao = descricao if isinstance(descricao, str) else ""
+    if BLOQUEIO_RE.search(sem_acento(descricao)):
+        descricao = ""
+    return descricao[:120], frases, beneficios, sinais
+
+
+def _conversar_llama(texto):
+    """Camada 1 do chat do painel. Retorna a resposta ou None (=> fallback local)."""
+    if not muapi_ativa():
+        return None
+    resposta = _muapi_chat(
+        [
+            {"role": "system", "content": PROMPT_SISTEMA_CHAT},
+            {"role": "user", "content": texto[:300]},
+        ],
+        max_tokens=600,
+        timeout=40,
+    )
+    if not resposta:
+        return None
+    resposta = resposta.strip()[:1500]
+    if BLOQUEIO_RE.search(sem_acento(resposta)):
+        return None
+    return "[SKYNET | %s] %s" % (AGI_ROTULO, resposta)
+
+
 def _consultar_claude(alvo, qtd=None):
-    """Usa a API da Anthropic (se houver chave) para alvos fora da biblioteca."""
+    """Segundo fallback: API da Anthropic (se houver chave) para alvos fora da biblioteca."""
     chave = (ANTHROPIC_API_KEY or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
     if not chave:
         return None
@@ -958,6 +1119,9 @@ def _consultar_claude(alvo, qtd=None):
         return None
 
 
+# ---------------------------------------------------------------------------
+# CAMADA 2: IA NATIVA injeta o texto no compilador de som (template 1 hora)
+# ---------------------------------------------------------------------------
 def gerar_subliminal(texto):
     alvo = _extrair_alvo(texto)
     if not alvo:
@@ -973,10 +1137,29 @@ def gerar_subliminal(texto):
             "Peça um subliminal de outra característica, como foco, calma ou disciplina.",
             "meta": {"ok": False, "bloqueado": True},
         }
-    qtd = _extrair_qtd(texto)  # NOVO: quantidade pedida (ex.: 15 afirmacoes)
+    qtd = _extrair_qtd(texto)
     nome_p, descr, tracos = _resolver_perfil(alvo)
+    pilares = None
+    beneficios = []
     fonte = "biblioteca"
-    if tracos:
+
+    # 1) Llama 3.3 70B via muapi.ai (se houver chave)
+    extra = _consultar_muapi(alvo, qtd)
+    if extra:
+        _descr2, frases, beneficios, sinais = extra
+        fonte = "muapi"
+        if qtd:
+            frases = frases[:qtd]
+        if beneficios:
+            pilares = _pilares_de_lista(beneficios, nome_p or alvo)
+        elif tracos:
+            pilares = _montar_pilares(tracos, nome_p, descr)
+        else:
+            pilares = _pilares_de_lista(_beneficios_genericos(alvo), alvo)
+        if not sinais:
+            sinais = _montar_sinais(tracos, nome_p) if tracos else _sinais_genericos(alvo)
+    # 2) Biblioteca nativa (personagens e tracos conhecidos)
+    elif tracos:
         if qtd:
             frases = _montar_frases(tracos, nome_p, descr, limite=max(1, qtd - (2 if nome_p else 0)))
         else:
@@ -984,6 +1167,7 @@ def gerar_subliminal(texto):
         pilares = _montar_pilares(tracos, nome_p, descr)
         sinais = _montar_sinais(tracos, nome_p)
     else:
+        # 3) API da Anthropic (opcional) e 4) generico local
         extra = _consultar_claude(alvo, qtd)
         if extra:
             descr2, frases, beneficios, sinais = extra
@@ -1003,8 +1187,8 @@ def gerar_subliminal(texto):
             beneficios = _beneficios_genericos(alvo)
             sinais = _sinais_genericos(alvo)
             fonte = "generico"
-    if not tracos:
         pilares = _pilares_de_lista(beneficios, alvo)
+
     frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f))]
     pilares = [
         p for p in pilares if not any(BLOQUEIO_RE.search(sem_acento(l)) for l in p["linhas"])
@@ -1027,10 +1211,9 @@ def gerar_subliminal(texto):
         .replace("@@SLUG@@", slug)
         .rstrip("\n")
     )
-    script = "cat > %s << 'SKYEOF'\n%s\nSKYEOF\npython3 %s\nmv *.wav *.txt /sdcard/Download/" % (
-        arquivo,
-        corpo,
-        arquivo,
+    script = (
+        "cat > %s << 'SKYEOF'\n%s\nSKYEOF\npython3 %s\n"
+        "mv *.wav *.txt /sdcard/Download/ 2>/dev/null" % (arquivo, corpo, arquivo)
     )
     return {
         "resposta": script,
@@ -1064,7 +1247,7 @@ def _inteiro(texto):
 
 def normalizar_modo(valor, texto):
     for fonte in ((valor or "").lower(), (texto or "").lower()):
-        if pedido_subliminal(fonte):  # NOVO: amplo entendimento
+        if pedido_subliminal(fonte):
             return "subliminal"
         if "re4" in fonte or "resident evil 4" in fonte:
             return "re4"
@@ -1135,14 +1318,31 @@ def processar_mensagem(memoria, msg):
     memoria.mutar(aplicar)
     metricas, horas = memoria.ler(snapshot_pg)
     subl = None
+    fonte_texto = "local"
     if modo == "subliminal":
         subl = gerar_subliminal(texto)
         resposta = subl["resposta"]
+        fonte_texto = subl["meta"].get("fonte", "local")
     else:
-        resposta = compor_resposta(modo, fase, alvos, abates, metricas["qi_supremo"]["valor"])
+        resposta = None
+        # Chat do painel (modo geral, com texto e sem telemetria de jogo) => Llama.
+        # Os jogos mandam telemetria a cada 8s: ficam 100% nas regras nativas.
+        chat_painel = (
+            modo == "geral"
+            and texto.strip()
+            and texto.strip().lower() != "conexao"
+            and not (fase or alvos or abates)
+        )
+        if chat_painel:
+            resposta = _conversar_llama(texto)
+            if resposta:
+                fonte_texto = "muapi"
+        if not resposta:
+            resposta = compor_resposta(modo, fase, alvos, abates, metricas["qi_supremo"]["valor"])
     retorno = {
         "resposta": resposta,
         "modo": modo,
+        "fonte_texto": fonte_texto,
         "telemetria": {"fase": fase, "alvos": alvos, "abates": abates},
         "agi": {
             "simulacao_pct": AGI_SIMULACAO_PCT,
@@ -1177,6 +1377,11 @@ def montar_status():
             "rotulo": AGI_ROTULO,
             "passo_para_100": AGI_PASSO_PARA_100,
             "aviso": AGI_AVISO_HONESTO,
+        },
+        "llm": {
+            "camada_texto": "muapi.ai" if muapi_ativa() else "fallback local",
+            "ativa": muapi_ativa(),
+            "modelo": MUAPI_MODEL if muapi_ativa() else None,
         },
         "metricas_pg": metricas,
         "horas_de_vida": round(horas, 4),
@@ -1365,6 +1570,7 @@ function carregar() {
     t0 = performance.now();
     var a = document.getElementById("agi"); a.textContent = "";
     linha(a, s.agi.rotulo);
+    linha(a, "Camada de texto: " + (s.llm ? s.llm.camada_texto : "fallback local"));
     linha(a, "Para 100% real: " + s.agi.passo_para_100);
     linha(a, s.agi.aviso, "aviso");
     var j = document.getElementById("jogos"); j.textContent = "";
@@ -1657,7 +1863,11 @@ def ESCUDO_REF():
 
 def main():
     servidor = ServidorSkynet(("0.0.0.0", PORT), SkynetHandler)
-    REGISTRO.escrever("servidor_iniciado", porta=PORT)
+    REGISTRO.escrever("servidor_iniciado", porta=PORT, muapi=muapi_ativa())
+    if muapi_ativa():
+        print("Camada de texto: muapi.ai ATIVA | modelo %s" % MUAPI_MODEL, flush=True)
+    else:
+        print("Camada de texto: MUAPI_KEY vazia -> fallback local (pools combinatorios)", flush=True)
     print("Skynet Evolution online na porta %d | %s" % (PORT, AGI_ROTULO), flush=True)
     try:
         servidor.serve_forever()
