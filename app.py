@@ -26,7 +26,11 @@ Gerador de subliminal / binaural (Termux):
     faca um subliminal para ser Ayanokoji Kiyotaka
     faca um codigo sobre inteligencia fria e analitica
     quero 15 afirmacoes sobre foco e disciplina
-  Um numero antes de "afirmacoes"/"frases" define a quantidade (5 a 48).
+    faca 50 beneficios sobre inteligencia fria e analitica
+    faca 30 sinais sobre inteligencia fria e analitica
+    faca um codigo de 20 beneficios sobre disciplina
+  Um numero antes de "afirmacoes"/"frases"/"beneficios"/"sinais" define a
+  quantidade, SEM LIMITE (pode pedir quantos quiser).
   A resposta e um bloco que COMECA com "cat > arquivo.py << 'SKYEOF'" e TERMINA com
   "python3 arquivo.py" seguido de "mv *.wav *.txt /sdcard/Download/ 2>/dev/null".
   Cole o bloco inteiro no Termux (antes: pkg install python espeak e
@@ -41,7 +45,7 @@ Execucao: python app.py   (usa a variavel PORT do Render)
 # Se a variavel de ambiente existir, ela tem prioridade sobre a linha abaixo.
 # Chave vazia => a Skynet roda no fallback local (pools combinatorios).
 # ===========================================================================
-MUAPI_KEY = "cb9159a246ff3f34895acafd7a9ae385fd637af7f067fbfec168e0728033f5dc"
+MUAPI_KEY = "SUA_CHAVE_AQUI"
 MUAPI_MODEL = "meta-llama/Llama-3.3-70B-Instruct-Abliterated"
 MUAPI_URL = "https://api.muapi.ai/v1/chat/completions"
 
@@ -680,7 +684,8 @@ SUBL_FILLER = {
 }
 
 # AMPLO ENTENDIMENTO: reconhece pedidos de subliminal mesmo sem a palavra
-# "subliminal" (codigo/script sobre X, codigo para ser X, 15 afirmacoes...).
+# "subliminal" (codigo/script sobre X, codigo para ser X, 15 afirmacoes,
+# 50 beneficios sobre X, 30 sinais sobre X...).
 SUBL_FILLER_EXTRA = {
     "codigo", "codigos", "script", "scripts", "programa", "programas", "arquivo",
     "py", "python", "termux", "audios", "faixa", "gerador", "faz", "fazer",
@@ -690,6 +695,11 @@ SUBL_FILLER_EXTRA = {
     "baseado", "baseada", "inspirado", "inspirada", "virar", "algo", "isso",
     "tipo", "ao", "aos", "pelo", "pela", "novo", "nova", "completo", "completa",
     "transformar", "parecido", "parecida", "agora", "blz", "pls", "please",
+    "beneficio", "beneficios", "sinal", "sinais", "gatilho", "gatilhos",
+    "ancora", "ancoras", "pilar", "pilares", "quantos", "quantas", "quanto",
+    "varios", "varias", "muitos", "muitas", "diversos", "diversas", "lista",
+    "itens", "item", "escreva", "escreve", "escrever", "preciso", "exatos",
+    "exatas",
 }
 SUBL_FILLER_TODOS = SUBL_FILLER | SUBL_FILLER_EXTRA
 
@@ -708,7 +718,27 @@ IDENTIDADE_FORTE_RE = re.compile(
     r"para virar|pra virar)(?![a-z])"
 )
 SOBRE_RE = re.compile(r"(?<![a-z])(sobre|baseado|baseada|inspirado|inspirada)(?![a-z])")
-QTD_RE = re.compile(r"(?<!\d)(\d{1,3})\s*(afirma\w*|frases?)", re.I)
+
+# Quantidade SEM LIMITE: "15 afirmacoes", "50 beneficios", "30 sinais", "20 de beneficios".
+QTD_RE = re.compile(
+    r"(?<!\d)(\d{1,6})\s*(?:de\s+)?"
+    r"(afirma\w*|frases?|benef\w*|pilares?|sina(?:l|is)|gatilhos?|[aâ]ncoras?)",
+    re.I,
+)
+
+# Pedidos de BENEFICIOS / SINAIS (com ou sem numero, com ou sem a palavra "codigo").
+BENEF_SINAL_RE = re.compile(
+    r"(?<![a-z])(beneficios?|pilares?|sinais|sinal|gatilhos?|ancoras?)(?![a-z])"
+)
+VERBO_PEDIDO_RE = re.compile(
+    r"(?<![a-z])(faca|faz|fazer|gere|gera|gerar|crie|cria|criar|monte|monta|montar|"
+    r"manda|mande|escreva|escreve|escrever|me de|preciso|quero|pode|poderia|consegue)"
+    r"(?![a-z])"
+)
+PERGUNTA_RE = re.compile(
+    r"(?<![a-z])(quais|qual|o que|oq|por que|porque|pra que|para que serve|serve|"
+    r"como funciona|explica|explique|me fale|me diga|saber)(?![a-z])"
+)
 
 
 def sem_acento(texto):
@@ -740,6 +770,12 @@ def pedido_subliminal(texto):
         return False
     if SUBL_GATILHO_RE.search(na) or PEDIDO_FORTE_RE.search(na):
         return True
+    # "faca 50 beneficios sobre X" / "30 sinais sobre X" / "codigo de 20 beneficios sobre X"
+    if BENEF_SINAL_RE.search(na):
+        if QTD_RE.search(na):
+            return True
+        if (PEDIDO_RE.search(na) or VERBO_PEDIDO_RE.search(na)) and not PERGUNTA_RE.search(na):
+            return True
     nome_p, _, tracos = _resolver_perfil(na)
     pedido = bool(PEDIDO_RE.search(na))
     identidade = bool(IDENTIDADE_RE.search(na))
@@ -752,12 +788,27 @@ def pedido_subliminal(texto):
     return False
 
 
+def _categoria_qtd(palavra):
+    p = sem_acento(palavra)
+    if p.startswith(("afirma", "frase")):
+        return "frases"
+    if p.startswith(("benef", "pilar")):
+        return "beneficios"
+    return "sinais"
+
+
+def _extrair_qtds(texto):
+    """Le TODAS as quantidades do pedido, sem teto.
+    '50 beneficios ... 30 sinais' -> {'frases': None, 'beneficios': 50, 'sinais': 30}."""
+    qtds = {"frases": None, "beneficios": None, "sinais": None}
+    for m in QTD_RE.finditer(sem_acento(texto)):
+        qtds[_categoria_qtd(m.group(2))] = max(1, int(m.group(1)))
+    return qtds
+
+
 def _extrair_qtd(texto):
-    """'15 afirmacoes' -> 15 (entre 5 e 48). Sem numero -> None."""
-    m = QTD_RE.search(sem_acento(texto))
-    if not m:
-        return None
-    return max(5, min(48, int(m.group(1))))
+    """'15 afirmacoes' -> 15 (sem teto). Sem numero -> None."""
+    return _extrair_qtds(texto)["frases"]
 
 
 def _limpar_bordas(palavras):
@@ -917,6 +968,128 @@ def _sinais_genericos(alvo):
 
 
 # ---------------------------------------------------------------------------
+# COMPLETADOR LOCAL SEM LIMITE (garante a quantidade pedida mesmo sem LLM)
+# Gera combinacoes embaralhadas; passada a ultima combinacao, reinicia com
+# "(reforço N)" para que cada item continue unico.
+# ---------------------------------------------------------------------------
+_VERBOS_B = [
+    "Desenvolver", "Fortalecer", "Aprimorar", "Consolidar", "Ampliar", "Refinar",
+    "Sustentar", "Treinar", "Aprofundar", "Estabilizar", "Potencializar", "Blindar",
+    "Cultivar", "Dominar", "Expandir", "Lapidar", "Automatizar", "Elevar",
+    "Calibrar", "Integrar", "Estruturar", "Aguçar", "Solidificar", "Acelerar",
+]
+_FACETAS_B = [
+    "a clareza mental", "o foco sustentado", "a disciplina diária",
+    "o autocontrole emocional", "a leitura de padrões", "a tomada de decisão fria",
+    "a paciência estratégica", "a confiança tranquila", "a consistência de hábitos",
+    "a capacidade de análise", "a calma sob pressão", "a memória e o raciocínio",
+    "a visão de longo prazo", "a autonomia", "a resiliência mental",
+    "a presença e a postura", "a comunicação precisa", "a organização das prioridades",
+    "a percepção de detalhes", "a energia mental",
+]
+_COMPL_B = [
+    "dia após dia", "com constância", "sem pressa e sem pausa", "de forma natural",
+    "com precisão crescente", "mesmo sob pressão", "a cada repetição",
+    "de maneira duradoura", "com mente fria", "em cada decisão",
+]
+_TECNICAS_S = [
+    "Respiração 4-2-6", "Âncora de polegar e indicador", "Palavra-chave silenciosa",
+    "Comando mental", "Pausa de 3 segundos", "Olhar fixo em um ponto",
+    "Postura ereta e ombros soltos", "Contagem regressiva de 5 a 1",
+    "Mão no peito", "Inspiração profunda pelo nariz",
+]
+_GATILHOS_S = [
+    "ao acordar", "antes de uma decisão importante", "ao sentir dispersão",
+    "antes de estudar ou treinar", "ao notar ansiedade", "antes de uma conversa difícil",
+    "ao iniciar uma tarefa", "ao deitar para dormir", "ao sentir pressa", "após um erro",
+]
+_MANTRAS_S = [
+    "Mente fria, decisão clara", "Um passo de cada vez", "Eu observo, entendo e ajo",
+    "Calma é poder", "Foco total no agora", "Eu escolho com estratégia",
+]
+_TEMPL_F = [
+    "Eu desenvolvo %s", "Eu cultivo %s", "Eu domino %s", "Eu evoluo em %s",
+    "Eu pratico %s", "Eu fortaleço %s", "Eu aprofundo %s", "Eu vivo %s",
+    "Eu mereço conquistar %s", "Eu confio na minha capacidade em %s",
+    "Minha mente sustenta %s", "Meu corpo apoia %s",
+]
+_COMPL_F = [
+    "a cada dia", "com constância", "com mente fria", "com naturalidade",
+    "com disciplina", "com prazer", "a cada respiração", "sem esforço",
+    "com clareza", "com paciência", "com foco total", "de forma duradoura",
+]
+
+
+def _base_alvo(alvo, limite=60):
+    return re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:limite] or "o que desejo"
+
+
+def _combinar(n, formato, *listas):
+    """n textos distintos a partir do produto das listas (ordem embaralhada, sem teto)."""
+    total = 1
+    for l in listas:
+        total *= len(l)
+    passo = 7919
+    while math.gcd(passo, total) != 1:
+        passo += 2
+    saida = []
+    for i in range(n):
+        k = (i * passo) % total
+        partes = []
+        for l in listas:
+            partes.append(l[k % len(l)])
+            k //= len(l)
+        txt = formato % tuple(partes)
+        camada = i // total
+        if camada:
+            txt = "%s (reforço %d)" % (txt.rstrip("."), camada + 1) + "."
+        saida.append(txt)
+    return saida
+
+
+def _completar(existentes, n, gerar):
+    """Devolve exatamente n itens: usa os existentes e completa com 'gerar(m)'."""
+    itens = list(existentes)
+    if len(itens) >= n:
+        return itens[:n]
+    vistos = {sem_acento(x) for x in itens}
+    for cand in gerar(n + len(itens)):
+        if len(itens) >= n:
+            break
+        chave = sem_acento(cand)
+        if chave not in vistos:
+            vistos.add(chave)
+            itens.append(cand)
+    return itens
+
+
+def _frases_extras(alvo, n):
+    base = _base_alvo(alvo)
+    return _combinar(n, "%s %s.", [t % base for t in _TEMPL_F], _COMPL_F)
+
+
+def _beneficios_locais(alvo, n):
+    base = _base_alvo(alvo)
+    return _combinar(n, "%s %s com base em %s, %s.", _VERBOS_B, _FACETAS_B, [base], _COMPL_B)
+
+
+def _sinais_locais(alvo, n):
+    base = _base_alvo(alvo, 40)
+    mantras = list(_MANTRAS_S) + ["Eu domino %s" % base, "%s vive em mim" % base]
+    return _combinar(
+        n, "Sinal '%s' %s: execute e repita mentalmente '%s'.", _TECNICAS_S, _GATILHOS_S, mantras
+    )
+
+
+def _linhas_pilares(tracos):
+    linhas = []
+    for t in tracos:
+        if t in PILARES:
+            linhas.extend(PILARES[t][1])
+    return linhas
+
+
+# ---------------------------------------------------------------------------
 # CAMADA 1: LLAMA 3.3 70B VIA muapi.ai (formato OpenAI, Bearer token)
 # ---------------------------------------------------------------------------
 PROMPT_SISTEMA_SUBL = (
@@ -927,15 +1100,17 @@ PROMPT_SISTEMA_SUBL = (
     "autocontrole, persuasão, paciência). Escreva com riqueza absurda de detalhes. "
     "Tudo é dirigido ao próprio ouvinte, para desenvolver a si mesmo: nada de violência, "
     "autolesão, humilhação ou manipulação de outras pessoas. "
+    "Quando o pedido trouxer quantidades, entregue EXATAMENTE essas quantidades. "
     "Responda SOMENTE com um objeto JSON válido, sem markdown e sem texto fora dele, "
     "com exatamente estas chaves: "
     '"DESCRICAO" (uma frase curta), '
     '"FRASES" (array de strings: afirmações na primeira pessoa, no presente, positivas, '
     "diferentes entre si), "
-    '"BENEFICIOS" (array de strings: cada item é um pilar LONGO e denso em texto corrido, '
-    "escrito em 'você', começando por um título curto seguido de dois pontos), "
+    '"BENEFICIOS" (array de strings: cada item é um benefício/pilar rico e detalhado, em texto '
+    "corrido de 3 a 5 frases, escrito em 'você', começando por um título curto seguido de "
+    "dois pontos, todos diferentes entre si), "
     '"SINAIS" (array de strings: sinais e gatilhos de ativação, como âncoras de respiração, '
-    "palavras-chave e comandos mentais)."
+    "palavras-chave e comandos mentais, todos diferentes entre si)."
 )
 
 PROMPT_SISTEMA_CHAT = (
@@ -948,6 +1123,12 @@ PROMPT_SISTEMA_CHAT = (
 )
 
 _MUAPI_VAGAS = threading.BoundedSemaphore(3)  # protege a chave contra rajadas
+
+# Pedidos grandes sao feitos em LOTES; o tempo total tem um orcamento e o que
+# faltar e completado pelo gerador local (sem limite de quantidade).
+LOTE_MUAPI = {"frases": 30, "beneficios": 10, "sinais": 20}
+ORCAMENTO_MUAPI_S = 80.0
+MAX_RODADAS_MUAPI = 400
 
 
 def _muapi_chat(mensagens, max_tokens=1000, timeout=60):
@@ -1005,44 +1186,101 @@ def _limpar_lista(valores, maximo, tamanho):
     return list(dict.fromkeys(saida))[:maximo]
 
 
-def _consultar_muapi(alvo, qtd=None):
-    """Camada 1 do subliminal. Retorna (descricao, frases, beneficios, sinais) ou None."""
-    if not muapi_ativa():
-        return None
-    quantas = ("exatamente %d" % qtd) if qtd else "de 24 a 40"
-    pedido = (
-        "Alvo do subliminal: " + alvo[:80] + ". "
-        "Gere " + quantas + " FRASES, de 8 a 12 BENEFICIOS (pilares longos e densos) e "
-        "de 8 a 12 SINAIS de ativação. Responda só com o JSON."
-    )
+def _chamar_json_muapi(pedido, max_tokens, timeout):
+    """Uma rodada: manda o pedido ao Llama e devolve o objeto JSON (ou None)."""
     texto = _muapi_chat(
         [
             {"role": "system", "content": PROMPT_SISTEMA_SUBL},
             {"role": "user", "content": pedido},
         ],
-        max_tokens=4500,
-        timeout=90,
+        max_tokens=max_tokens,
+        timeout=timeout,
     )
     if not texto:
         return None
     try:
         ini, fim = texto.find("{"), texto.rfind("}")
         obj = json.loads(texto[ini:fim + 1])
-        if not isinstance(obj, dict):
-            return None
     except ValueError:
         return None
-    frases = _limpar_lista(_pegar(obj, "FRASES", "AFIRMACOES"), max(24, qtd or 0, 48), 220)
-    if len(frases) < 4:
+    return obj if isinstance(obj, dict) else None
+
+
+def _pedido_lote_muapi(alvo, pedir, acum):
+    rotulos = {"frases": "FRASES", "beneficios": "BENEFICIOS", "sinais": "SINAIS"}
+    ordem = ("frases", "beneficios", "sinais")
+    partes = ["exatamente %d %s" % (pedir[k], rotulos[k]) for k in ordem if k in pedir]
+    texto = "Alvo do subliminal: %s. Gere %s. Nas chaves que eu não pedi, devolva lista vazia." % (
+        alvo[:80],
+        ", ".join(partes),
+    )
+    for k in ordem:
+        if k in pedir and acum[k]:
+            texto += " %s já escritos (NÃO repita nem parafraseie): %s." % (
+                rotulos[k],
+                " | ".join(s[:60] for s in acum[k][-15:]),
+            )
+    return texto + " Responda só com o JSON."
+
+
+def _consultar_muapi(alvo, qtds=None):
+    """Camada 1 do subliminal. Retorna (descricao, frases, beneficios, sinais) ou None.
+    Quantidades sem teto: pede em lotes e acumula ate atingir o que foi pedido."""
+    if not muapi_ativa():
+        return None
+    qtds = qtds or {}
+    metas = {
+        "frases": qtds.get("frases") or 30,
+        "beneficios": qtds.get("beneficios") or 10,
+        "sinais": qtds.get("sinais") or 10,
+    }
+    nomes = {
+        "frases": ("FRASES", "AFIRMACOES"),
+        "beneficios": ("BENEFICIOS",),
+        "sinais": ("SINAIS",),
+    }
+    tamanhos = {"frases": 220, "beneficios": 1600, "sinais": 400}
+    acum = {"frases": [], "beneficios": [], "sinais": []}
+    vistos = {k: set() for k in acum}
+    descricao = ""
+    inicio = time.time()
+    for _ in range(MAX_RODADAS_MUAPI):
+        falta = {k: metas[k] - len(acum[k]) for k in acum}
+        if all(v <= 0 for v in falta.values()):
+            break
+        if time.time() - inicio > ORCAMENTO_MUAPI_S:
+            break
+        pedir = {k: min(LOTE_MUAPI[k], v) for k, v in falta.items() if v > 0}
+        tokens = min(
+            8000,
+            700 + 90 * pedir.get("frases", 0) + 330 * pedir.get("beneficios", 0)
+            + 90 * pedir.get("sinais", 0),
+        )
+        obj = _chamar_json_muapi(_pedido_lote_muapi(alvo, pedir, acum), tokens, 90)
+        if obj is None:
+            break
+        if not descricao:
+            d = _pegar(obj, "DESCRICAO")
+            descricao = d if isinstance(d, str) else ""
+        ganhou = 0
+        for k in acum:
+            if k not in pedir:
+                continue
+            for item in _limpar_lista(_pegar(obj, *nomes[k]), 10 ** 6, tamanhos[k]):
+                chave = sem_acento(item)
+                if chave not in vistos[k]:
+                    vistos[k].add(chave)
+                    acum[k].append(item)
+                    ganhou += 1
+        if not ganhou:
+            break
+    frases = acum["frases"]
+    if len(frases) < min(4, metas["frases"]):
         return None
     random.Random(time.time_ns()).shuffle(frases)
-    beneficios = _limpar_lista(_pegar(obj, "BENEFICIOS"), 14, 1600)
-    sinais = _limpar_lista(_pegar(obj, "SINAIS"), 14, 400)
-    descricao = _pegar(obj, "DESCRICAO")
-    descricao = descricao if isinstance(descricao, str) else ""
     if BLOQUEIO_RE.search(sem_acento(descricao)):
         descricao = ""
-    return descricao[:120], frases, beneficios, sinais
+    return descricao[:120], frases, acum["beneficios"], acum["sinais"]
 
 
 def _conversar_llama(texto):
@@ -1065,12 +1303,16 @@ def _conversar_llama(texto):
     return "[SKYNET | %s] %s" % (AGI_ROTULO, resposta)
 
 
-def _consultar_claude(alvo, qtd=None):
+def _consultar_claude(alvo, qtds=None):
     """Segundo fallback: API da Anthropic (se houver chave) para alvos fora da biblioteca."""
     chave = (ANTHROPIC_API_KEY or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
     if not chave:
         return None
-    quantas = ("exatamente %d" % qtd) if qtd else "de 14 a 20"
+    qtds = qtds or {}
+    qf, qb, qs = qtds.get("frases"), qtds.get("beneficios"), qtds.get("sinais")
+    quantas = ("exatamente %d" % qf) if qf else "de 14 a 20"
+    q_ben = ("exatamente %d" % qb) if qb else "de 6 a 10"
+    q_sin = ("exatamente %d" % qs) if qs else "de 4 a 6"
     pedido = (
         "Responda SOMENTE com JSON no formato "
         '{"descricao": "frase curta", "afirmacoes": ["...", "..."], '
@@ -1078,13 +1320,14 @@ def _consultar_claude(alvo, qtd=None):
         "Escreva " + quantas + " afirmações diferentes entre si, em português do Brasil, "
         "na primeira pessoa e no presente, "
         "positivas, sobre as qualidades de mentalidade e caráter de: " + alvo[:80] + ". "
-        "Inclua também de 6 a 10 benefícios (metas e transformações, começando com verbo no infinitivo) "
-        "e de 4 a 6 sinais de ativação (âncoras de respiração e palavra-chave para ativar o estado mental). "
+        "Inclua também " + q_ben + " benefícios (metas e transformações, começando com verbo no infinitivo) "
+        "e " + q_sin + " sinais de ativação (âncoras de respiração e palavra-chave para ativar o estado mental). "
         "Estilo frio, estratégico e focado. "
         "Sem violência, sem autolesão, sem desprezo ou manipulação de outras pessoas."
     )
+    tokens = min(8000, 2000 + 60 * (qf or 0) + 150 * (qb or 0) + 60 * (qs or 0))
     corpo = json.dumps(
-        {"model": ANTHROPIC_MODELO, "max_tokens": 2000, "messages": [{"role": "user", "content": pedido}]}
+        {"model": ANTHROPIC_MODELO, "max_tokens": tokens, "messages": [{"role": "user", "content": pedido}]}
     ).encode("utf-8")
     req = urllib.request.Request(
         ANTHROPIC_URL,
@@ -1097,21 +1340,21 @@ def _consultar_claude(alvo, qtd=None):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=25) as r:
+        with urllib.request.urlopen(req, timeout=60 if tokens > 4000 else 25) as r:
             dados = json.loads(r.read().decode("utf-8"))
         texto = "".join(b.get("text", "") for b in dados.get("content", []) if b.get("type") == "text")
         ini, fim = texto.find("{"), texto.rfind("}")
         obj = json.loads(texto[ini:fim + 1])
         frases = [str(f).strip() for f in obj.get("afirmacoes", []) if str(f).strip()]
         frases = list(dict.fromkeys(frases))
-        frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:max(24, qtd or 0)]
+        frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:max(24, qf or 0)]
         if len(frases) < 4:
             return None
         random.Random(time.time_ns()).shuffle(frases)
         beneficios = [str(b).strip() for b in obj.get("beneficios", []) if str(b).strip()]
-        beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b)) and len(b) < 220][:12]
+        beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b)) and len(b) < 600][:max(12, qb or 0)]
         sinais = [str(s).strip() for s in obj.get("sinais", []) if str(s).strip()]
-        sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s)) and len(s) < 220][:8]
+        sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s)) and len(s) < 400][:max(8, qs or 0)]
         return str(obj.get("descricao", ""))[:120], frases, beneficios, sinais
     except (urllib.error.URLError, ValueError, OSError, TimeoutError):
         return None
@@ -1128,7 +1371,8 @@ def gerar_subliminal(texto):
         return {
             "resposta": "Diga para quem ou para qual característica. Exemplo: faça um subliminal para ser "
             "Ayanokoji Kiyotaka  |  faça um código sobre inteligência fria e analítica  |  "
-            "quero 15 afirmações sobre foco.",
+            "quero 15 afirmações sobre foco  |  faça 50 benefícios sobre inteligência fria e analítica  |  "
+            "faça 30 sinais sobre disciplina.",
             "meta": {"ok": False},
         }
     if BLOQUEIO_RE.search(sem_acento(texto)):
@@ -1137,14 +1381,15 @@ def gerar_subliminal(texto):
             "Peça um subliminal de outra característica, como foco, calma ou disciplina.",
             "meta": {"ok": False, "bloqueado": True},
         }
-    qtd = _extrair_qtd(texto)
+    qtds = _extrair_qtds(texto)
+    qtd = qtds["frases"]
     nome_p, descr, tracos = _resolver_perfil(alvo)
     pilares = None
     beneficios = []
     fonte = "biblioteca"
 
     # 1) Llama 3.3 70B via muapi.ai (se houver chave)
-    extra = _consultar_muapi(alvo, qtd)
+    extra = _consultar_muapi(alvo, qtds)
     if extra:
         _descr2, frases, beneficios, sinais = extra
         fonte = "muapi"
@@ -1165,10 +1410,10 @@ def gerar_subliminal(texto):
         else:
             frases = _montar_frases(tracos, nome_p, descr)
         pilares = _montar_pilares(tracos, nome_p, descr)
-        sinais = _montar_sinais(tracos, nome_p)
+        sinais = _montar_sinais(tracos, nome_p, limite=qtds["sinais"] or 10)
     else:
         # 3) API da Anthropic (opcional) e 4) generico local
-        extra = _consultar_claude(alvo, qtd)
+        extra = _consultar_claude(alvo, qtds)
         if extra:
             descr2, frases, beneficios, sinais = extra
             fonte = "api"
@@ -1189,10 +1434,23 @@ def gerar_subliminal(texto):
             fonte = "generico"
         pilares = _pilares_de_lista(beneficios, alvo)
 
+    # Quantidades pedidas SEM LIMITE: o que a fonte nao entregou e completado localmente.
+    if qtd:
+        frases = _completar(frases, qtd, lambda n: _frases_extras(alvo, n))
+    if qtds["beneficios"]:
+        base_b = list(beneficios) if beneficios else _linhas_pilares(tracos)
+        beneficios = _completar(base_b, qtds["beneficios"], lambda n: _beneficios_locais(alvo, n))
+        pilares = _pilares_de_lista(beneficios, nome_p or alvo)
+    if qtds["sinais"]:
+        sinais = _completar(sinais, qtds["sinais"], lambda n: _sinais_locais(alvo, n))
+
     frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f))]
-    pilares = [
-        p for p in pilares if not any(BLOQUEIO_RE.search(sem_acento(l)) for l in p["linhas"])
-    ]
+    pilares_ok = []
+    for p in pilares:
+        linhas = [l for l in p["linhas"] if not BLOQUEIO_RE.search(sem_acento(l))]
+        if linhas:
+            pilares_ok.append({"titulo": p["titulo"], "linhas": linhas})
+    pilares = pilares_ok
     sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s))]
     faixas = Counter(TRACOS[t]["faixa"] for t in tracos if t in TRACOS)
     faixa = faixas.most_common(1)[0][0] if faixas else "alpha"
@@ -1226,6 +1484,7 @@ def gerar_subliminal(texto):
             "fonte": fonte,
             "afirmacoes": len(frases),
             "pilares": len(pilares),
+            "beneficios": sum(len(p["linhas"]) for p in pilares),
             "sinais": len(sinais),
             "arquivo": arquivo,
         },
