@@ -41,7 +41,7 @@ Execucao: python app.py   (usa a variavel PORT do Render)
 # Se a variavel de ambiente existir, ela tem prioridade sobre a linha abaixo.
 # Chave vazia => a Skynet roda no fallback local (pools combinatorios).
 # ===========================================================================
-MUAPI_KEY = "SUA_CHAVE_AQUI"
+MUAPI_KEY = "fd2ffa27739af9f2eb282f55ecdae5851f351c769fcfb019595724c996b1bba4"
 MUAPI_MODEL = "meta-llama/Llama-3.3-70B-Instruct-Abliterated"
 MUAPI_URL = "https://api.muapi.ai/v1/chat/completions"
 
