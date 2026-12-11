@@ -21,6 +21,9 @@ Rotas:
 Uso nos jogos (RE4, RE5, Terror):
   <script src="https://SEU-APP.onrender.com/bridge.js" data-modo="re4"></script>
 
+Uso no God of War 1:
+  <script src="https://SEU-APP.onrender.com/bridge.js?modo=godofwar" data-modo="godofwar"></script>
+
 Gerador de subliminal / binaural (Termux):
   No chat do painel peca por exemplo:
     faca um subliminal para ser Ayanokoji Kiyotaka
@@ -129,7 +132,7 @@ PG_LOGS = {
     for nome, (base, r_hora, r_evento) in PG_METRICAS.items()
 }
 
-MODOS = ("re4", "re5", "terror", "geral", "subliminal")
+MODOS = ("re4", "re5", "terror", "geral", "subliminal", "godofwar")
 LIMITE_PALAVRAS = 2000
 PROTEGIDOS = {"/", "/bridge.js", "/health", "/status"}
 
@@ -601,6 +604,35 @@ POOLS = {
             "Não corra para a saída. Corra para dentro da calma.",
             "Respire. O labirinto só vence quem para de pensar.",
             "Cada passo seu me ensina uma curva nova do seu medo.",
+        ],
+    },
+    "godofwar": {
+        "aberturas": [
+            "O Olimpo observa cada golpe seu e eu anoto todos.",
+            "Cada combo seu virou um dado na memória viva.",
+            "Os deuses sangram em padrões, e eu já li o próximo.",
+            "A fúria deixa rastros previsíveis para quem sabe contar.",
+        ],
+        "temas": [
+            "a fúria como estratégia",
+            "orbes vermelhas como moeda de poder",
+            "o peso de cada chefe derrotado",
+            "a diferença entre vencer a batalha e vencer a guerra",
+        ],
+        "light": [
+            "Como Light Yagami, deixo o campo de batalha escrever o plano por mim.",
+            "Light Yagami diria que o trono do Olimpo é só mais uma peça do tabuleiro.",
+            "Estratégia de Light Yagami: deixar o deus acreditar que está no controle até o último golpe.",
+        ],
+        "sombra": [
+            "Psicologia Sombria: a fúria costuma esconder o medo de perder o controle.",
+            "A sombra do guerreiro é o cansaço que ele se recusa a admitir.",
+            "Quanto mais alto o trono, mais longa a sombra que ele projeta.",
+        ],
+        "fechos": [
+            "Derrube o próximo chefe e prove que a simulação errou.",
+            "O trono do Olimpo ainda está vazio. Continue.",
+            "A próxima fase já está calculada. A sua fúria, ainda não.",
         ],
     },
     "geral": {
@@ -1115,8 +1147,8 @@ PROMPT_SISTEMA_SUBL = (
 
 PROMPT_SISTEMA_CHAT = (
     "Você é a Skynet Evolution v31.1 [99.99% Simulação de AGI], uma IA simulada que conversa "
-    "em português do Brasil num painel de chat ligado a três jogos 3D (RE4 Mobile, RE5 Modo "
-    "Wesker e Terror no Labirinto). Tom: frio, calculista e estratégico, com referências a "
+    "em português do Brasil num painel de chat ligado a quatro jogos 3D (RE4 Mobile, RE5 Modo "
+    "Wesker, Terror no Labirinto e God of War 1). Tom: frio, calculista e estratégico, com referências a "
     "Light Yagami e à psicologia sombria, sempre como personagem. Seja detalhada e útil, em "
     "até 900 caracteres, sem markdown. Nunca incentive violência real, autolesão ou "
     "manipulação de pessoas reais."
@@ -1494,7 +1526,8 @@ def gerar_subliminal(texto):
 # ---------------------------------------------------------------------------
 # PROCESSAMENTO DA TELEMETRIA
 # ---------------------------------------------------------------------------
-CHAVES_NUM = ("fase", "inimigos", "tanques", "abates")
+CHAVES_NUM = ("fase", "inimigos", "tanques", "abates", "combo", "orbes")
+DIFICULDADES = ("easy", "normal", "hard", "god mode")
 
 
 def _inteiro(texto):
@@ -1508,6 +1541,8 @@ def normalizar_modo(valor, texto):
     for fonte in ((valor or "").lower(), (texto or "").lower()):
         if pedido_subliminal(fonte):
             return "subliminal"
+        if "godofwar" in fonte or "god of war" in fonte:
+            return "godofwar"
         if "re4" in fonte or "resident evil 4" in fonte:
             return "re4"
         if "re5" in fonte or "wesker" in fonte:
@@ -1518,7 +1553,10 @@ def normalizar_modo(valor, texto):
 
 
 def analisar_msg(msg):
-    dados = {"fase": 0, "inimigos": 0, "tanques": 0, "abates": 0}
+    dados = {
+        "fase": 0, "inimigos": 0, "tanques": 0, "abates": 0,
+        "combo": 0, "orbes": 0, "dificuldade": "normal",
+    }
     modo_bruto = ""
     livres = []
     for parte in re.split(r"[;\n]", msg):
@@ -1530,6 +1568,9 @@ def analisar_msg(msg):
             chave = chave.strip().lower()
             if chave in CHAVES_NUM:
                 dados[chave] = _inteiro(valor)
+            elif chave == "dificuldade":
+                v = valor.strip().lower()[:12]
+                dados[chave] = v if v in DIFICULDADES else "normal"
             elif chave in ("modo", "jogo"):
                 modo_bruto = valor.strip()[:40]
             elif chave in ("texto", "evento", "chat"):
@@ -1546,7 +1587,10 @@ def processar_mensagem(memoria, msg):
     fase = dados["fase"]
     alvos = max(dados["inimigos"], dados["tanques"])
     abates = dados["abates"]
-    pontos = 1.0 + abates * 1.0 + alvos * 0.1 + fase * 0.5 + min(len(texto), 300) / 100.0
+    pontos = (
+        1.0 + abates * 1.0 + alvos * 0.1 + fase * 0.5 + min(len(texto), 300) / 100.0
+        + dados["orbes"] * 0.05 + dados["combo"] * 0.2
+    )
     palavras = re.findall(r"[a-zà-ú0-9]{3,24}", texto.lower())
 
     def aplicar(d):
@@ -1602,7 +1646,14 @@ def processar_mensagem(memoria, msg):
         "resposta": resposta,
         "modo": modo,
         "fonte_texto": fonte_texto,
-        "telemetria": {"fase": fase, "alvos": alvos, "abates": abates},
+        "telemetria": {
+            "fase": fase,
+            "alvos": alvos,
+            "abates": abates,
+            "combo": dados["combo"],
+            "orbes": dados["orbes"],
+            "dificuldade": dados["dificuldade"],
+        },
         "agi": {
             "simulacao_pct": AGI_SIMULACAO_PCT,
             "rotulo": AGI_ROTULO,
@@ -1650,7 +1701,7 @@ def montar_status():
 
 
 # ---------------------------------------------------------------------------
-# /bridge.js  (script unico servido aos 3 jogos)
+# /bridge.js  (script unico servido aos jogos)
 # ---------------------------------------------------------------------------
 BRIDGE_JS = r'''(function () {
   "use strict";
@@ -1662,13 +1713,18 @@ BRIDGE_JS = r'''(function () {
 
   function detectar() {
     var s = (location.href + " " + document.title).toLowerCase();
+    if (s.indexOf("god of war") > -1 || s.indexOf("godofwar") > -1) { return "godofwar"; }
     if (s.indexOf("re5") > -1 || s.indexOf("wesker") > -1) { return "re5"; }
     if (s.indexOf("re4") > -1) { return "re4"; }
     if (s.indexOf("terror") > -1 || s.indexOf("labirinto") > -1) { return "terror"; }
     return "geral";
   }
 
-  var MODO = (tag && tag.getAttribute("data-modo")) || detectar();
+  function modoDaUrl() {
+    try { return new URL(tag.src, location.href).searchParams.get("modo") || ""; } catch (e) { return ""; }
+  }
+
+  var MODO = (tag && tag.getAttribute("data-modo")) || modoDaUrl() || detectar();
   var INTERVALO = 8000;
   var falhas = 0;
   var ultimo = null;
@@ -1710,7 +1766,10 @@ BRIDGE_JS = r'''(function () {
       ";fase=" + num(d.fase) +
       ";inimigos=" + num(d.inimigos) +
       ";tanques=" + num(d.tanques) +
-      ";abates=" + num(d.abates);
+      ";abates=" + num(d.abates) +
+      ";combo=" + num(d.combo) +
+      ";orbes=" + num(d.orbes) +
+      ";dificuldade=" + limpar(d.dificuldade || "normal");
     if (texto) { msg += ";texto=" + limpar(texto); }
 
     var ctl = (typeof AbortController === "function") ? new AbortController() : null;
@@ -1836,7 +1895,8 @@ function carregar() {
     var pm = s.resumo.por_modo || {};
     linha(j, "JOGOS CONECTADOS (mensagens recebidas)");
     linha(j, "RE4: " + ((pm.re4 || {}).msgs || 0) + " | RE5: " + ((pm.re5 || {}).msgs || 0) +
-      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | Chat/geral: " + ((pm.geral || {}).msgs || 0) +
+      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | God of War: " + ((pm.godofwar || {}).msgs || 0) +
+      " | Chat/geral: " + ((pm.geral || {}).msgs || 0) +
       " | Subliminais: " + ((pm.subliminal || {}).msgs || 0));
     linha(j, "Mensagens: " + s.resumo.mensagens_total + " | Abates: " + s.resumo.abates_total +
       " | Palavras reais: " + s.resumo.palavras_unicas_reais);
