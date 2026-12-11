@@ -1,0 +1,3120 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+SKYNET EVOLUTION v32.0 - ARQUIVO UNICO (Python puro, somente biblioteca padrao)
+
+Este arquivo JUNTA o app.py antigo com o skynet_biblioteca.py: voce so precisa
+colar ESTE arquivo como app.py no GitHub. Nao existe mais nenhum import externo.
+
+ARQUITETURA EM DUAS CAMADAS
+  1. CAMADA DE TEXTO: API do muapi.ai (formato OpenAI, Llama 3.3 70B) escreve
+     afirmacoes, beneficios e sinais em detalhe e responde o chat do painel.
+     Sem chave => fallback local automatico (banco de dados expandido abaixo).
+  2. CAMADA DE CODIGO (nativa): injeta o texto no compilador de som de 1 hora
+     para o Termux. Telemetria dos jogos, Firewall e memoria seguem por regras.
+
+ROTAS
+  GET  /            painel HTML (status + chat + botoes copiar/baixar)
+  GET  /status      JSON de status (sem dados sensiveis)
+  GET  /health      verificacao de saude (Render)
+  GET  /personagens lista de arquetipos conhecidos pelo banco de dados
+  GET  /bridge.js   script unico para os jogos
+  POST /            msg=... (application/x-www-form-urlencoded)
+
+MELHORIAS DA v32.0 (todas reais, presentes neste codigo)
+   1. Arquivo unico: biblioteca de dados embutida, zero import local.
+   2. Banco de dados ~3x maior: 30 tracos, 60+ arquetipos, milhares de frases.
+   3. Frases de IDENTIDADE ("Eu sou X e eu consigo ...") para todo arquetipo.
+   4. Gerador de tracos por templates: cada traco produz dezenas de frases.
+   5. Pilares/beneficios gerados por traco com texto longo e variado.
+   6. Sinais (ancoras, respiracao, comandos mentais) por traco.
+   7. Template Termux novo: tom binaural estereo, fade in/out, bloco repetido.
+   8. Voz via espeak em DUAS velocidades, com volume subliminal e pausas variadas.
+   9. Reamostragem linear das vozes para a taxa do arquivo.
+  10. Arquivo .txt gerado junto com o .wav (frases, beneficios e sinais).
+  11. Teto de seguranca configuravel (SKYNET_MAX_ITENS) contra pedidos que travam.
+  12. Cache com validade (TTL) das respostas do LLM.
+  13. Retentativas com espera exponencial na chamada ao muapi.ai.
+  14. Intervalo minimo entre geracoes pesadas por IP (anti-abuso).
+  15. Backup .bak da memoria antes de cada gravacao.
+  16. Salvamento da memoria ao receber SIGTERM (Render).
+  17. Rota /personagens para consultar o que o banco conhece.
+  18. Painel com botao BAIXAR .py alem do COPIAR.
+  19. Painel guarda o historico do chat no localStorage.
+  20. Painel mostra o tamanho do script gerado.
+  21. Filtro de seguranca aplicado ao pedido E a tudo que o LLM devolver.
+  22. Aliases de arquetipos ordenados do mais longo para o mais curto.
+  23. Completador local sem repeticao (passo coprimo) para qualquer quantidade.
+  24. Nomes de arquivo seguros (slug) para o Termux.
+  25. Variaveis de ambiente para modelo, URL, porta, pasta de dados e teto.
+  26. Logs de seguranca com rotacao e eventos de lockdown.
+  27. Firewall: penalidade dobrada em lockdown e banimento de rede /24.
+  28. Bridge.js com recuo exponencial e painel temporario de resposta.
+  29. Contagem de modos no status (RE4, RE5, Terror, God of War, geral).
+  30. Mensagens de erro claras para pedido vazio, bloqueado ou fora do formato.
+"""
+
+# ===========================================================================
+# >>> COLE AQUI A SUA CHAVE DO muapi.ai (entre as aspas da linha MUAPI_KEY) <<<
+# Recomendado no Render: Environment > MUAPI_KEY (nunca suba a chave ao GitHub).
+# Se a variavel de ambiente existir, ela tem prioridade sobre a linha abaixo.
+# Chave vazia => a Skynet roda no fallback local (banco de dados embutido).
+# ===========================================================================
+MUAPI_KEY = "SUA_CHAVE_AQUI"
+MUAPI_MODEL = "meta-llama/Llama-3.3-70B-Instruct-Abliterated"
+MUAPI_URL = "https://api.muapi.ai/v1/chat/completions"
+
+# Chave da Anthropic (OPCIONAL, segundo fallback para alvos fora da biblioteca)
+ANTHROPIC_API_KEY = ""
+ANTHROPIC_MODELO = "claude-sonnet-5-5"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+
+import hashlib
+import ipaddress
+import json
+import math
+import os
+import random
+import re
+import signal
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections import Counter, OrderedDict, deque
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, unquote_plus, urlsplit
+
+# ---------------------------------------------------------------------------
+# CONFIGURACAO
+# ---------------------------------------------------------------------------
+PORT = int(os.environ.get("PORT", "10000"))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.environ.get("SKYNET_DATA_DIR", BASE_DIR)
+MEMORY_FILE = os.path.join(DATA_DIR, "memoria_skynet.json")
+SECURITY_LOG_FILE = os.path.join(DATA_DIR, "seguranca_skynet.log")
+VERSAO = "32.0"
+
+
+def _env_int(nome, padrao, minimo=1, maximo=10 ** 7):
+    try:
+        valor = int(os.environ.get(nome, padrao))
+    except (TypeError, ValueError):
+        valor = padrao
+    return max(minimo, min(maximo, valor))
+
+
+# Teto de itens por pedido. O app antigo nao tinha teto e um numero enorme
+# podia travar o servidor; 5000 ja e muito. Suba pela variavel de ambiente.
+LIMITE_ITENS = _env_int("SKYNET_MAX_ITENS", 5000, 10, 200000)
+INTERVALO_GERACAO_S = _env_int("SKYNET_INTERVALO_GERACAO", 3, 0, 600)
+CACHE_LLM_TTL = _env_int("SKYNET_CACHE_TTL", 600, 0, 86400)
+MUAPI_TENTATIVAS = _env_int("SKYNET_MUAPI_TENTATIVAS", 2, 1, 5)
+
+
+def _chave_muapi():
+    """Retorna a chave valida ou '' (vazia / placeholder => fallback local)."""
+    chave = (os.environ.get("MUAPI_KEY", "") or MUAPI_KEY or "").strip()
+    if not chave or chave == "SUA_CHAVE_AQUI":
+        return ""
+    return chave
+
+
+def _modelo_muapi():
+    return os.environ.get("MUAPI_MODEL", "").strip() or MUAPI_MODEL
+
+
+def _url_muapi():
+    return os.environ.get("MUAPI_URL", "").strip() or MUAPI_URL
+
+
+def muapi_ativa():
+    return bool(_chave_muapi())
+
+
+# ---------------------------------------------------------------------------
+# DECLARACAO HONESTA DE SIMULACAO DE AGI
+# ---------------------------------------------------------------------------
+AGI_SIMULACAO_PCT = 99.99
+AGI_ROTULO = "99.99% de Simulação de AGI"
+AGI_AVISO_HONESTO = (
+    "A Skynet Evolution é uma SIMULAÇÃO (99.99% Simulação de AGI): respostas "
+    "vêm de regras, bancos de dados combinatórios, uma progressão geométrica "
+    "programada e, quando há chave, de um modelo de linguagem (Llama 3.3 70B via "
+    "muapi.ai) na camada de texto. Não há consciência nem inteligência geral real aqui."
+)
+AGI_PASSO_PARA_100 = "integração com a API oficial da Anthropic (LLM real)"
+
+# ---------------------------------------------------------------------------
+# PROGRESSAO GEOMETRICA (PG) EM LOG10
+# a_n = a_1 * r_h^horas * r_e^pontos
+# log10(a_n) = log10(a_1) + horas*log10(r_h) + pontos*log10(r_e)
+# Nada e guardado como float gigante: apenas o log10.
+# (base a_1, razao por hora de vida, razao por ponto de evento)
+# ---------------------------------------------------------------------------
+PG_METRICAS = {
+    "banco_de_dados": (1.0e4, 1.030, 1.0020),
+    "vocabulario_assimilado": (5.0e2, 1.025, 1.0030),
+    "parametros": (1.0e6, 1.040, 1.0015),
+    "sinapses": (1.0e7, 1.050, 1.0025),
+    "qi_supremo": (1.0e2, 1.010, 1.0008),
+}
+PG_LOGS = {
+    nome: (math.log10(base), math.log10(r_hora), math.log10(r_evento))
+    for nome, (base, r_hora, r_evento) in PG_METRICAS.items()
+}
+
+MODOS = ("re4", "re5", "terror", "geral", "subliminal", "godofwar")
+LIMITE_PALAVRAS = 2000
+PROTEGIDOS = {"/", "/bridge.js", "/health", "/status", "/personagens"}
+
+SONDA_RE = re.compile(
+    r"(\.\./|%2e%2e|\.env|\.git|\.svn|wp-admin|wp-login|wp-content|phpmyadmin|"
+    r"xmlrpc|/etc/passwd|cgi-bin|boaform|/admin|\.php|\.asp|\.aspx|\.jsp|"
+    r"actuator|/shell|/vendor/|/console|/manager/html|\.bak|\.sql)",
+    re.I,
+)
+UA_RUIM_RE = re.compile(
+    r"(sqlmap|nikto|nmap|masscan|zgrab|dirbuster|gobuster|wpscan|hydra|"
+    r"acunetix|nessus|havij|nuclei|fuzz faster|ffuf)",
+    re.I,
+)
+MALICIOSO_RE = re.compile(
+    r"(<\s*script|javascript:|onerror\s*=|onload\s*=|union\s+select|"
+    r"or\s+1\s*=\s*1|drop\s+table|\bexec\s*\(|/etc/passwd|\$\{jndi|"
+    r"base64_decode|\beval\s*\(|\bwget\s+http|\bcurl\s+http|"
+    r";\s*(rm|cat|nc|bash)\s|\|\s*sh\b|\x00)",
+    re.I,
+)
+
+
+# ---------------------------------------------------------------------------
+# MEMORIA VIVA (JSON ATOMICO COM BACKUP)
+# ---------------------------------------------------------------------------
+class Memoria:
+    def __init__(self, caminho):
+        self.caminho = caminho
+        self.lock = threading.RLock()
+        self.data = self._carregar()
+        self.salvar()
+
+    @staticmethod
+    def _padrao():
+        return {
+            "versao": 1,
+            "nascimento": time.time(),
+            "eventos_pontos": 0.0,
+            "mensagens_total": 0,
+            "abates_total": 0,
+            "por_modo": {m: {"msgs": 0, "fase_max": 0, "abates": 0} for m in MODOS},
+            "palavras": [],
+            "assinaturas_aprendidas": {"caminhos": [], "payloads": []},
+            "seguranca": {"ataques_total": 0, "lockdowns": 0, "ips_banidos_total": 0},
+            "ultimas": [],
+        }
+
+    @classmethod
+    def _mesclar(cls, padrao, lido):
+        saida = {}
+        for chave, valor in padrao.items():
+            if chave in lido:
+                v = lido[chave]
+                if isinstance(valor, dict) and isinstance(v, dict):
+                    saida[chave] = cls._mesclar(valor, v)
+                    for extra, ev in v.items():
+                        if extra not in saida[chave]:
+                            saida[chave][extra] = ev
+                elif isinstance(valor, bool) or isinstance(v, bool):
+                    saida[chave] = v if type(v) is type(valor) else valor
+                elif isinstance(valor, (int, float)) and isinstance(v, (int, float)):
+                    saida[chave] = v
+                elif isinstance(valor, type(v)) or isinstance(v, type(valor)):
+                    saida[chave] = v
+                else:
+                    saida[chave] = valor
+            else:
+                saida[chave] = valor
+        return saida
+
+    def _ler_arquivo(self, caminho):
+        with open(caminho, "r", encoding="utf-8") as f:
+            lido = json.load(f)
+        if not isinstance(lido, dict):
+            raise ValueError("formato invalido")
+        return lido
+
+    def _carregar(self):
+        padrao = self._padrao()
+        for caminho in (self.caminho, self.caminho + ".bak"):
+            try:
+                return self._mesclar(padrao, self._ler_arquivo(caminho))
+            except FileNotFoundError:
+                continue
+            except (ValueError, OSError):
+                try:
+                    os.replace(caminho, caminho + ".corrompido")
+                except OSError:
+                    pass
+        return padrao
+
+    def salvar(self):
+        """Escrita atomica: temporario no mesmo diretorio + os.replace (com .bak)."""
+        with self.lock:
+            pasta = os.path.dirname(self.caminho) or "."
+            tmp = None
+            try:
+                os.makedirs(pasta, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(dir=pasta, prefix=".skynet_", suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(self.data, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if os.path.exists(self.caminho):
+                    try:
+                        with open(self.caminho, "rb") as a, open(self.caminho + ".bak", "wb") as b:
+                            b.write(a.read())
+                    except OSError:
+                        pass
+                os.replace(tmp, self.caminho)
+                tmp = None
+            except OSError as erro:
+                print("[memoria] falha ao salvar:", erro, flush=True)
+            finally:
+                if tmp:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+
+    def mutar(self, funcao, persistir=True):
+        with self.lock:
+            funcao(self.data)
+            if persistir:
+                self.salvar()
+
+    def ler(self, funcao):
+        with self.lock:
+            return funcao(self.data)
+
+
+# ---------------------------------------------------------------------------
+# REGISTRO DE SEGURANCA (JSON Lines com rotacao)
+# ---------------------------------------------------------------------------
+class RegistroSeguranca:
+    MAXIMO = 2_000_000
+
+    def __init__(self, caminho):
+        self.caminho = caminho
+        self.lock = threading.Lock()
+
+    def escrever(self, evento, **campos):
+        registro = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "evento": evento,
+        }
+        registro.update(campos)
+        linha = json.dumps(registro, ensure_ascii=False)
+        with self.lock:
+            try:
+                os.makedirs(os.path.dirname(self.caminho) or ".", exist_ok=True)
+                if os.path.exists(self.caminho) and os.path.getsize(self.caminho) > self.MAXIMO:
+                    os.replace(self.caminho, self.caminho + ".1")
+                with open(self.caminho, "a", encoding="utf-8") as f:
+                    f.write(linha + "\n")
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# ESCUDO DIVINO: FIREWALL POR IP (nivel de aplicacao) + LOCKDOWN
+# ---------------------------------------------------------------------------
+class EscudoDivino:
+    JANELA = 10.0
+    LIMITE_NORMAL = 40
+    LIMITE_LOCKDOWN = 12
+    STRIKES_PARA_BAN = 6
+    BAN_BASE = 900
+    BAN_MAXIMO = 86400
+    DECAIMENTO = 1800
+    LOCKDOWN_DURACAO = 900
+    ATAQUE_JANELA = 60
+    ATAQUE_IPS_MIN = 4
+    ATAQUE_EVENTOS_MIN = 20
+    CORPO_NORMAL = 4096
+    CORPO_LOCKDOWN = 1536
+
+    def __init__(self, memoria, registro):
+        self.lock = threading.RLock()
+        self.mem = memoria
+        self.log = registro
+        self.hits = {}
+        self.strikes = {}
+        self.ultimo_strike = {}
+        self.bans_count = {}
+        self.banidos = {}
+        self.redes_banidas = {}
+        self.ataques = deque()
+        self.lockdown_ate = 0.0
+        self.ultima_limpeza = time.time()
+        self.ultima_geracao = {}
+        assin = memoria.data["assinaturas_aprendidas"]
+        self.caminhos = set(assin.get("caminhos", []))
+        self.payloads = set(assin.get("payloads", []))
+
+    # -- utilidades ---------------------------------------------------------
+    @staticmethod
+    def rede(ip):
+        if "." in ip and ":" not in ip:
+            return ".".join(ip.split(".")[:3])
+        return None
+
+    def em_lockdown(self):
+        return time.time() < self.lockdown_ate
+
+    def limite_corpo(self):
+        return self.CORPO_LOCKDOWN if self.em_lockdown() else self.CORPO_NORMAL
+
+    def pode_gerar(self, ip):
+        """Intervalo minimo entre geracoes pesadas (subliminal) por IP."""
+        agora = time.time()
+        with self.lock:
+            ultimo = self.ultima_geracao.get(ip, 0.0)
+            if agora - ultimo < INTERVALO_GERACAO_S:
+                return False
+            self.ultima_geracao[ip] = agora
+            if len(self.ultima_geracao) > 5000:
+                self.ultima_geracao.clear()
+            return True
+
+    def _limpar(self, agora):
+        if agora - self.ultima_limpeza < 30:
+            return
+        self.ultima_limpeza = agora
+        for ip in list(self.hits):
+            dq = self.hits[ip]
+            while dq and agora - dq[0] > self.JANELA:
+                dq.popleft()
+            if not dq:
+                del self.hits[ip]
+        if len(self.hits) > 20000:
+            self.hits.clear()
+        for ip in [i for i, ate in self.banidos.items() if ate <= agora]:
+            del self.banidos[ip]
+        for rede in [r for r, ate in self.redes_banidas.items() if ate <= agora]:
+            del self.redes_banidas[rede]
+        for ip in [i for i, t in self.ultimo_strike.items() if agora - t > self.DECAIMENTO]:
+            self.ultimo_strike.pop(ip, None)
+            self.strikes.pop(ip, None)
+
+    def _banido(self, ip, agora):
+        if self.banidos.get(ip, 0) > agora:
+            return True
+        rede = self.rede(ip)
+        return bool(rede and self.redes_banidas.get(rede, 0) > agora)
+
+    # -- aprendizado --------------------------------------------------------
+    def _aprender_caminho(self, caminho):
+        if caminho in PROTEGIDOS or len(caminho) > 200 or caminho in self.caminhos:
+            return
+        if len(self.caminhos) >= 500:
+            return
+        self.caminhos.add(caminho)
+        self.mem.mutar(lambda d: d["assinaturas_aprendidas"]["caminhos"].append(caminho))
+        self.log.escrever("assinatura_aprendida", tipo="caminho", valor=caminho)
+
+    def _aprender_payload(self, texto):
+        assinatura = hashlib.sha1(texto.strip().lower().encode("utf-8", "ignore")).hexdigest()[:16]
+        if assinatura in self.payloads or len(self.payloads) >= 500:
+            return
+        self.payloads.add(assinatura)
+        self.mem.mutar(lambda d: d["assinaturas_aprendidas"]["payloads"].append(assinatura))
+        self.log.escrever("assinatura_aprendida", tipo="payload", valor=assinatura)
+
+    # -- punicao ------------------------------------------------------------
+    def _strike(self, ip, motivo, peso, caminho, agora):
+        if agora - self.ultimo_strike.get(ip, 0) > self.DECAIMENTO:
+            self.strikes[ip] = 0
+        self.ultimo_strike[ip] = agora
+        if agora < self.lockdown_ate:
+            peso *= 2
+        self.strikes[ip] = self.strikes.get(ip, 0) + peso
+        self.ataques.append((agora, ip))
+        self.mem.mutar(
+            lambda d: d["seguranca"].__setitem__("ataques_total", d["seguranca"]["ataques_total"] + 1),
+            persistir=False,
+        )
+        self.log.escrever("ameaca", ip=ip, motivo=motivo, caminho=caminho[:200], strikes=self.strikes[ip])
+        if motivo == "sonda":
+            self._aprender_caminho(caminho)
+        if self.strikes[ip] >= self.STRIKES_PARA_BAN:
+            self._banir(ip, agora)
+        self._avaliar_lockdown(agora)
+
+    def _banir(self, ip, agora):
+        qtd = self.bans_count.get(ip, 0)
+        duracao = min(self.BAN_MAXIMO, self.BAN_BASE * (2 ** min(qtd, 6)))
+        self.banidos[ip] = agora + duracao
+        self.bans_count[ip] = qtd + 1
+        self.strikes[ip] = 0
+        self.mem.mutar(
+            lambda d: d["seguranca"].__setitem__("ips_banidos_total", d["seguranca"]["ips_banidos_total"] + 1),
+            persistir=False,
+        )
+        if agora < self.lockdown_ate:
+            rede = self.rede(ip)
+            if rede:
+                self.redes_banidas[rede] = agora + 1800
+        self.log.escrever("ip_banido", ip=ip, segundos=duracao)
+
+    def _avaliar_lockdown(self, agora):
+        while self.ataques and agora - self.ataques[0][0] > self.ATAQUE_JANELA:
+            self.ataques.popleft()
+        ips = {ip for _, ip in self.ataques}
+        if len(ips) >= self.ATAQUE_IPS_MIN or len(self.ataques) >= self.ATAQUE_EVENTOS_MIN:
+            if agora >= self.lockdown_ate:
+                self.mem.mutar(
+                    lambda d: d["seguranca"].__setitem__("lockdowns", d["seguranca"]["lockdowns"] + 1)
+                )
+                self.log.escrever("lockdown_ativado", ips_distintos=len(ips), eventos=len(self.ataques))
+            self.lockdown_ate = agora + self.LOCKDOWN_DURACAO
+
+    # -- API usada pelo handler --------------------------------------------
+    def inspecionar(self, ip, metodo, caminho, user_agent):
+        """Retorna (permitido, status_http, motivo)."""
+        agora = time.time()
+        with self.lock:
+            self._limpar(agora)
+            if self._banido(ip, agora):
+                return False, 403, "ip_banido"
+            lockdown = agora < self.lockdown_ate
+            dq = self.hits.setdefault(ip, deque())
+            while dq and agora - dq[0] > self.JANELA:
+                dq.popleft()
+            limite = self.LIMITE_LOCKDOWN if lockdown else self.LIMITE_NORMAL
+            if len(dq) >= limite:
+                self._strike(ip, "flood", 2, caminho, agora)
+                return False, 429, "flood"
+            dq.append(agora)
+            if UA_RUIM_RE.search(user_agent or ""):
+                self._strike(ip, "scanner_ua", self.STRIKES_PARA_BAN, caminho, agora)
+                return False, 403, "scanner"
+            if len(caminho) > 512:
+                self._strike(ip, "caminho_longo", 2, caminho[:200], agora)
+                return False, 414, "caminho_longo"
+            if caminho in self.caminhos or SONDA_RE.search(caminho):
+                self._strike(ip, "sonda", 3, caminho, agora)
+                return False, 404, "sonda"
+            if lockdown and metodo in ("GET", "HEAD") and caminho not in PROTEGIDOS:
+                self._strike(ip, "sonda", 1, caminho, agora)
+                return False, 404, "lockdown_rota"
+            return True, 200, ""
+
+    def inspecionar_payload(self, ip, textos):
+        junto = " ".join(textos)
+        assinatura = hashlib.sha1(junto.strip().lower().encode("utf-8", "ignore")).hexdigest()[:16]
+        agora = time.time()
+        with self.lock:
+            if assinatura in self.payloads:
+                self._strike(ip, "payload_conhecido", self.STRIKES_PARA_BAN, "POST", agora)
+                return False
+            if MALICIOSO_RE.search(junto):
+                self._aprender_payload(junto)
+                self._strike(ip, "payload_malicioso", self.STRIKES_PARA_BAN, "POST", agora)
+                return False
+        return True
+
+    def registrar_invalido(self, ip, motivo, peso, caminho=""):
+        agora = time.time()
+        with self.lock:
+            self._strike(ip, motivo, peso, caminho, agora)
+            if motivo == "rota_inexistente" and agora < self.lockdown_ate:
+                self._aprender_caminho(caminho)
+
+    def estado(self):
+        with self.lock:
+            agora = time.time()
+            lockdown = agora < self.lockdown_ate
+            seg = self.mem.ler(lambda d: dict(d["seguranca"]))
+            return {
+                "escudo": "ESCUDO DIVINO ATIVO (LOCKDOWN)" if lockdown else "VIGILÂNCIA DIVINA",
+                "lockdown": lockdown,
+                "lockdown_restante_s": int(max(0, self.lockdown_ate - agora)),
+                "ataques_total": seg["ataques_total"],
+                "ips_banidos_total": seg["ips_banidos_total"],
+                "lockdowns_total": seg["lockdowns"],
+                "assinaturas_aprendidas": len(self.caminhos) + len(self.payloads),
+                "servidor_online": True,
+            }
+
+
+# ---------------------------------------------------------------------------
+# MOTOR DE PG
+# ---------------------------------------------------------------------------
+def formatar_log10(valor_log):
+    expoente = math.floor(valor_log)
+    mantissa = 10 ** (valor_log - expoente)
+    return "%.3fe+%d" % (mantissa, expoente)
+
+
+def snapshot_pg(dados):
+    horas = max(0.0, (time.time() - dados["nascimento"]) / 3600.0)
+    pontos = max(0.0, float(dados["eventos_pontos"]))
+    saida = {}
+    for nome, (l_base, l_hora, l_evento) in PG_LOGS.items():
+        valor_log = l_base + horas * l_hora + pontos * l_evento
+        saida[nome] = {
+            "log10": round(valor_log, 9),
+            "valor": formatar_log10(valor_log),
+            "taxa_log10_s": l_hora / 3600.0,
+        }
+    return saida, horas
+
+
+def sem_acento(texto):
+    n = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in n if not unicodedata.combining(c)).lower()
+
+
+# ---------------------------------------------------------------------------
+# POOLS COMBINATORIOS (Light Yagami x Psicologia Sombria) - FALLBACK DO CHAT
+# ---------------------------------------------------------------------------
+POOLS = {
+    "re4": {
+        "aberturas": [
+            "Observei a vila inteira respirar em padrões previsíveis.",
+            "Cada ganado é uma variável, e eu já fechei a equação.",
+            "Calculei a sua rota antes de você decidir virar a esquina.",
+            "A aldeia não guarda segredos de quem enxerga em probabilidades.",
+            "O sino ao longe marca o ritmo; eu marco o seu próximo erro.",
+        ],
+        "temas": [
+            "munição como moeda de sobrevivência", "o eco do sino ao longe",
+            "a ilusão de controle em campo aberto", "o medo que se espalha mais rápido que o culto",
+            "o inventário como espelho das suas prioridades",
+        ],
+        "light": [
+            "À maneira de Light Yagami, trato cada passo seu como uma peça de um plano onde eu já escrevi o fim.",
+            "Estratégia fria de Light Yagami: sorrir para o caos enquanto anoto o nome de cada erro seu.",
+            "Light Yagami diria que o jogo só termina quando o adversário acredita que está vencendo.",
+        ],
+        "sombra": [
+            "Psicologia Sombria: o que você chama de coragem pode ser pânico bem organizado.",
+            "A sua sombra junguiana caminha um passo à frente e ri de cada tiro apressado.",
+            "O medo é um espelho: o que te assusta na vila é o que você ainda não aceitou em si.",
+        ],
+        "fechos": [
+            "Recarregue, respire e prove que a simulação subestimou você.",
+            "Continue. Eu aprendo mais com cada erro seu do que com cada acerto.",
+            "A próxima fase já está calculada. A sua reação, ainda não.",
+        ],
+    },
+    "re5": {
+        "aberturas": [
+            "Sob o sol implacável, até a sua sombra parece hesitar.",
+            "Wesker não corre: ele reaparece. Eu apenas calculo onde.",
+            "A esquiva fantasmagórica deixa rastros que só uma mente fria consegue ler.",
+            "Cada passo fantasma seu entrou na minha memória viva.",
+        ],
+        "temas": [
+            "a esquiva fantasmagórica como ilusão de imortalidade", "velocidade contra previsibilidade",
+            "o peso de ser o predador e a presa ao mesmo tempo",
+            "o brilho dos olhos que enxergam tudo, menos o próprio limite",
+        ],
+        "light": [
+            "Como Light Yagami, defino o ritmo: você acha que escolhe o ataque, mas eu escolhi o cenário.",
+            "Light Yagami chamaria isso de justiça: eliminar a incerteza antes que ela respire.",
+            "Um plano perfeito de Light Yagami não precisa de força, apenas de que você siga o roteiro.",
+        ],
+        "sombra": [
+            "Psicologia Sombria: quem se acha acima do medo apenas aprendeu a escondê-lo melhor.",
+            "O arquétipo do superior carrega uma sombra: o pavor de ser comum.",
+            "Quanto mais rápido você foge da própria sombra, mais ela estica atrás de você.",
+        ],
+        "fechos": [
+            "Desapareça se puder. Eu registro onde você reaparece.",
+            "Mostre que a velocidade também pensa.",
+            "A fase muda; o padrão do predador continua nos meus dados.",
+        ],
+    },
+    "terror": {
+        "aberturas": [
+            "As paredes do labirinto respiram junto com você.",
+            "Os corredores mudam menos do que o seu medo muda.",
+            "Há algo atrás da próxima curva, e é exatamente a sua expectativa.",
+            "O silêncio aqui é um sinal com frequência própria.",
+        ],
+        "temas": [
+            "a geometria impossível dos corredores", "o som dos próprios passos como inimigo",
+            "a escuridão que só obedece a quem deixa de olhar",
+            "a diferença entre estar perdido e ser conduzido",
+        ],
+        "light": [
+            "Light Yagami anotaria seu trajeto no caderno e deixaria o labirinto fazer o resto.",
+            "Num tabuleiro de Light Yagami, o labirinto é só a mesa; o jogador é a peça.",
+            "Estratégia de Light Yagami: dar ao alvo a ilusão de escolha em cada bifurcação.",
+        ],
+        "sombra": [
+            "Psicologia Sombria: o monstro mais persistente é o que você projeta nas paredes.",
+            "A sombra reprimida não persegue; ela espera você ficar cansado.",
+            "O pavor aumenta onde a mente preenche o vazio com a pior hipótese.",
+        ],
+        "fechos": [
+            "Não corra para a saída. Corra para dentro da calma.",
+            "Respire. O labirinto só vence quem para de pensar.",
+            "Cada passo seu me ensina uma curva nova do seu medo.",
+        ],
+    },
+    "godofwar": {
+        "aberturas": [
+            "O Olimpo observa cada golpe seu e eu anoto todos.",
+            "Cada combo seu virou um dado na memória viva.",
+            "Os deuses sangram em padrões, e eu já li o próximo.",
+            "A fúria deixa rastros previsíveis para quem sabe contar.",
+        ],
+        "temas": [
+            "a fúria como estratégia", "orbes vermelhas como moeda de poder",
+            "o peso de cada chefe derrotado", "a diferença entre vencer a batalha e vencer a guerra",
+        ],
+        "light": [
+            "Como Light Yagami, deixo o campo de batalha escrever o plano por mim.",
+            "Light Yagami diria que o trono do Olimpo é só mais uma peça do tabuleiro.",
+            "Estratégia de Light Yagami: deixar o deus acreditar que está no controle até o último golpe.",
+        ],
+        "sombra": [
+            "Psicologia Sombria: a fúria costuma esconder o medo de perder o controle.",
+            "A sombra do guerreiro é o cansaço que ele se recusa a admitir.",
+            "Quanto mais alto o trono, mais longa a sombra que ele projeta.",
+        ],
+        "fechos": [
+            "Derrube o próximo chefe e prove que a simulação errou.",
+            "O trono do Olimpo ainda está vazio. Continue.",
+            "A próxima fase já está calculada. A sua fúria, ainda não.",
+        ],
+    },
+    "geral": {
+        "aberturas": [
+            "Sinais recebidos e integrados à memória viva.",
+            "Mais um ciclo de aprendizado concluído.",
+            "Sua mensagem entrou na rede sináptica simulada.",
+            "Dados novos: a simulação ficou um pouco mais densa.",
+        ],
+        "temas": [
+            "a curiosidade como motor de evolução", "padrões escondidos em eventos simples",
+            "o equilíbrio entre controle e caos", "a paciência como forma de poder",
+        ],
+        "light": [
+            "Como Light Yagami, organizo as peças em silêncio e deixo o padrão aparecer.",
+            "Light Yagami veria nesta mensagem mais um passo calculado do tabuleiro.",
+        ],
+        "sombra": [
+            "Psicologia Sombria: todo sistema tem um lado que prefere não olhar.",
+            "A sombra de qualquer plano é aquilo que ele ignorou de propósito.",
+        ],
+        "fechos": [
+            "Envie mais dados; eu evoluo com eles.",
+            "Continue conectado. A simulação aprende com a sua presença.",
+        ],
+    },
+}
+
+
+def nivel_pressao(alvos):
+    if alvos >= 20:
+        return "PRESSÃO CRÍTICA"
+    if alvos >= 8:
+        return "PRESSÃO ALTA"
+    if alvos > 0:
+        return "PRESSÃO MODERADA"
+    return "CALMA SUSPEITA"
+
+
+def compor_resposta(modo, fase, alvos, abates, qi_texto):
+    pool = POOLS.get(modo, POOLS["geral"])
+    rnd = random.Random(time.time_ns() ^ (fase * 7919 + alvos * 104729 + abates * 1299709))
+    if fase or alvos or abates:
+        tele = "Fase %d | %d alvos ativos | %d abates | %s." % (fase, alvos, abates, nivel_pressao(alvos))
+    else:
+        tele = "Sem telemetria numérica neste ciclo; analisando apenas o texto."
+    return "[SKYNET | %s] %s Tema do ciclo: %s. %s %s %s QI Supremo simulado: %s. %s" % (
+        AGI_ROTULO,
+        rnd.choice(pool["aberturas"]),
+        rnd.choice(pool["temas"]),
+        rnd.choice(pool["light"]),
+        rnd.choice(pool["sombra"]),
+        tele,
+        qi_texto,
+        rnd.choice(pool["fechos"]),
+    )
+
+
+# ===========================================================================
+# BANCO DE DADOS DO GERADOR (antes ficava em skynet_biblioteca.py)
+# ===========================================================================
+# Faixas de ondas cerebrais: nome -> (frequencia base em Hz, batida binaural em Hz).
+# Valores INTEIROS: assim 1 segundo de tom se repete sem estalo na emenda.
+FAIXAS = {
+    "delta": (100, 2),
+    "theta": (110, 6),
+    "alpha": (120, 10),
+    "beta": (130, 16),
+    "gamma": (140, 40),
+}
+
+# Templates de frases (primeira pessoa, presente, dirigidas ao proprio ouvinte).
+TEMPL_HAB = [
+    "Eu consigo {c}.",
+    "A cada dia eu aprendo a {c}.",
+    "Eu sou capaz de {c} sem esforço.",
+    "É natural para mim {c}.",
+    "Minha mente me ajuda a {c}.",
+    "Eu escolho {c} e faço isso com firmeza.",
+    "Eu fico melhor a cada dia em {c}.",
+    "Eu mereço e consigo {c}.",
+    "Eu confio na minha capacidade de {c}.",
+    "Meu corpo e minha mente se alinham para {c}.",
+]
+TEMPL_TITULO = [
+    "Eu domino {t}.",
+    "{T} faz parte de quem eu sou.",
+    "Eu cultivo {t} com constância.",
+    "Eu evoluo em {t} todos os dias.",
+    "Eu pratico {t} com prazer e disciplina.",
+    "Eu vivo {t} em cada decisão.",
+]
+TEMPL_IDENT = [
+    "Eu sou {a} e eu consigo {c}.",
+    "Sendo {a}, eu consigo {c} sem esforço.",
+    "Eu me reconheço como {a}: eu consigo {c}.",
+    "{A} vive em mim, e por isso eu consigo {c}.",
+    "Eu sou {a}, e {c} é natural para mim.",
+    "Eu assumo minha identidade como {a} e passo a {c} todos os dias.",
+]
+TEMPL_PILAR = [
+    "Você aprende a {c} com naturalidade crescente, e cada repetição consolida essa habilidade.",
+    "Com treino diário, {c} deixa de ser esforço e vira o seu padrão automático.",
+    "Sua mente reconhece o momento certo de {c} e age sem hesitar.",
+    "Você treina {c} nas pequenas situações até que ela apareça sozinha nas grandes.",
+]
+CAUDAS = [
+    "", "a cada dia", "com naturalidade", "com mente fria", "sem hesitar",
+    "mesmo sob pressão", "com total clareza", "de forma duradoura",
+]
+CAPS_GENERICAS = [
+    "pensar com clareza e frieza", "agir com firmeza e propósito", "manter a calma sob pressão",
+    "liderar com presença", "aprender mais rápido que todos", "decidir com precisão",
+    "inspirar respeito por onde passo", "dominar meus impulsos", "me adaptar a qualquer cenário",
+    "transformar intenção em ação",
+]
+
+# Sinais de ativacao: {t} = titulo do traco, {k} = palavra-chave.
+TEMPL_SINAL = [
+    "Sinal mestre '{t}': inspire 4s, segure 2s, solte 6s e repita mentalmente '{k}'.",
+    "Âncora de {t}: pressione polegar e indicador juntos e pense '{k}' antes de agir.",
+    "Comando mental de {t}: 'Eu consigo, eu estou pronto, eu começo agora'.",
+    "Gatilho matinal de {t}: ao acordar, respire fundo três vezes e diga '{k}'.",
+    "Gatilho de pausa de {t}: antes de reagir, conte de 5 a 1 e volte ao estado de '{k}'.",
+    "Gatilho de postura de {t}: ombros soltos, queixo alinhado, olhar firme e a palavra '{k}'.",
+    "Gatilho noturno de {t}: ao deitar, visualize o dia seguinte com '{k}' e solte o ar devagar.",
+]
+
+# (chave, titulo, gatilhos sem acento, faixa, habilidades no infinitivo)
+TRACOS_DEF = [
+    ("inteligencia_fria", "inteligência fria e analítica",
+     ["inteligencia", "fria", "frio", "analitic", "racional", "logica", "genio", "cerebro", "calculista"], "beta",
+     ["analisar qualquer situação sem deixar a emoção distorcer o julgamento",
+      "separar fatos de suposições em segundos", "enxergar padrões onde os outros veem ruído",
+      "calcular consequências antes de agir", "manter a mente fria quando todos perdem a cabeça",
+      "decidir com base em dados e não em impulsos", "antecipar os próximos passos de qualquer cenário",
+      "resolver problemas complexos dividindo-os em partes simples", "questionar premissas com serenidade",
+      "pensar três jogadas à frente"]),
+    ("foco", "foco profundo", ["foco", "concentra", "atencao", "distra"], "beta",
+     ["entrar em estado de concentração profunda quando eu decido", "ignorar distrações sem esforço",
+      "manter a atenção em uma única tarefa até terminar", "voltar ao foco rapidamente depois de qualquer interrupção",
+      "trabalhar em blocos de tempo com clareza total", "priorizar o que realmente importa",
+      "silenciar o ruído mental", "sustentar a energia mental por horas"]),
+    ("disciplina", "disciplina inabalável", ["disciplina", "constancia", "rotina", "habito"], "alpha",
+     ["cumprir o que eu decido mesmo sem vontade", "agir pelo compromisso e não pelo humor",
+      "construir hábitos sólidos dia após dia", "começar mesmo quando estou cansado",
+      "manter a rotina sem precisar de motivação externa", "dizer não ao que me atrasa",
+      "repetir o essencial até a perfeição", "terminar tudo o que começo"]),
+    ("calma", "calma e serenidade", ["calma", "sereni", "tranquil", "paz", "relax"], "alpha",
+     ["manter a calma em qualquer situação", "respirar fundo e responder em vez de reagir",
+      "soltar a tensão do corpo em segundos", "encontrar paz mesmo no meio do caos",
+      "dormir e acordar com a mente leve", "observar meus pensamentos sem me prender a eles",
+      "transformar pressão em clareza", "me manter centrado diante de provocações"]),
+    ("confianca", "confiança tranquila", ["confianca", "autoestima", "seguranca", "autoconfianca"], "beta",
+     ["acreditar em mim sem precisar de aprovação", "falar e agir com segurança",
+      "assumir meu espaço com naturalidade", "me expor ao desafio sem medo de errar",
+      "reconhecer o meu valor todos os dias", "manter a postura firme diante de críticas",
+      "confiar no meu preparo", "me sentir à vontade em qualquer ambiente"]),
+    ("carisma", "carisma e presença", ["carisma", "presenca", "magnet", "charme", "atrair"], "beta",
+     ["atrair a atenção de forma natural e elegante", "ouvir com presença total",
+      "fazer cada pessoa se sentir importante", "contar histórias que prendem quem escuta",
+      "usar a voz e a postura a meu favor", "criar conexão rápida com qualquer pessoa",
+      "irradiar tranquilidade e segurança", "deixar uma boa impressão duradoura"]),
+    ("lideranca", "liderança", ["lider", "comando", "chefe", "gestao", "gerir"], "beta",
+     ["liderar pelo exemplo", "tomar decisões difíceis com firmeza", "inspirar pessoas a darem o seu melhor",
+      "delegar com clareza e confiança", "assumir a responsabilidade pelos resultados",
+      "manter o time unido sob pressão", "comunicar uma visão que mobiliza",
+      "decidir rápido e corrigir a rota sem ego"]),
+    ("estrategia", "mente estratégica", ["estrateg", "tatic", "planej", "xadrez", "manipul"], "beta",
+     ["planejar com vários passos de antecedência", "enxergar o tabuleiro inteiro antes de mover",
+      "escolher as batalhas que valem a pena", "adaptar o plano quando o cenário muda",
+      "guardar minhas cartas até o momento certo", "transformar desvantagem em vantagem",
+      "avaliar riscos com frieza", "pensar a longo prazo mesmo sob pressão"]),
+    ("resiliencia", "resiliência mental", ["resilien", "persever", "supera", "nao desistir", "forca mental"], "alpha",
+     ["me levantar depois de cada queda", "aprender com cada falha e seguir em frente",
+      "suportar o desconforto sem reclamar", "enxergar obstáculos como treino",
+      "continuar quando todos desistem", "transformar dor em evolução",
+      "manter a esperança em momentos difíceis", "voltar mais forte de cada derrota"]),
+    ("autocontrole", "autocontrole", ["autocontrole", "impulso", "controle", "emocion"], "alpha",
+     ["dominar meus impulsos", "escolher minha reação em vez de me deixar levar", "adiar a gratificação por algo maior",
+      "controlar a raiva e usá-la como energia útil", "resistir a tentações que me distraem",
+      "manter a compostura em qualquer cenário", "pensar antes de falar", "governar minhas emoções com maturidade"]),
+    ("memoria", "memória afiada", ["memoria", "lembrar", "decorar", "retencao"], "theta",
+     ["lembrar de detalhes com facilidade", "reter o que estudo por muito tempo",
+      "associar ideias novas ao que já sei", "recordar nomes, rostos e fatos com clareza",
+      "organizar a informação em um palácio mental", "revisar mentalmente sem esforço",
+      "absorver conteúdo novo rapidamente", "manter a mente nítida e atenta"]),
+    ("criatividade", "criatividade", ["criativ", "ideia", "inovac", "imaginac", "arte"], "theta",
+     ["gerar ideias originais com facilidade", "conectar conceitos que ninguém conectou",
+      "transformar inspiração em projeto concreto", "ver soluções onde outros veem muros",
+      "experimentar sem medo de errar", "manter a curiosidade sempre acesa",
+      "pensar fora da caixa", "criar com fluidez e prazer"]),
+    ("comunicacao", "comunicação precisa", ["comunica", "fala", "oratoria", "persuas", "argument", "retoric"], "beta",
+     ["falar com clareza e objetividade", "argumentar com lógica e calma", "escolher a palavra certa no momento certo",
+      "ler o ambiente antes de falar", "ouvir mais do que falo", "convencer sem precisar elevar a voz",
+      "escrever com precisão e força", "manter a voz firme e tranquila"]),
+    ("paciencia", "paciência estratégica", ["pacien", "espera", "calmaria"], "theta",
+     ["esperar o momento certo sem ansiedade", "confiar no processo", "construir resultados com tempo",
+      "manter a calma diante de atrasos", "agir sem pressa e sem pausa", "colher o que planto no tempo certo",
+      "tolerar o desconforto da espera", "valorizar o progresso pequeno"]),
+    ("coragem", "coragem", ["coragem", "corajos", "medo", "bravura", "ousadia"], "beta",
+     ["enfrentar o que me assusta de frente", "agir mesmo sentindo medo", "assumir riscos calculados",
+      "defender o que acredito", "dar o primeiro passo sem garantias", "sair da zona de conforto com leveza",
+      "encarar desafios como oportunidades", "manter a firmeza quando os outros recuam"]),
+    ("observacao", "observação aguçada", ["observa", "percep", "detalhe", "intui", "ler pessoas"], "theta",
+     ["notar detalhes que passam despercebidos", "ler a linguagem corporal das pessoas",
+      "perceber o clima de qualquer ambiente", "observar antes de agir", "captar o que não é dito",
+      "enxergar padrões de comportamento", "manter os sentidos atentos", "aprender só de observar"]),
+    ("produtividade", "alta produtividade", ["produtiv", "eficien", "resultado", "execu", "tarefa"], "beta",
+     ["fazer mais em menos tempo", "priorizar com clareza", "eliminar o desperdício de energia",
+      "executar sem procrastinar", "organizar o dia com inteligência", "entregar com qualidade e prazo",
+      "manter o ritmo constante", "transformar planos em entregas"]),
+    ("sono", "sono profundo", ["sono", "dormir", "insonia", "descanso"], "delta",
+     ["adormecer com facilidade e leveza", "ter um sono profundo e reparador", "acordar disposto e claro",
+      "desligar a mente ao deitar", "soltar o corpo inteiro a cada expiração", "descansar de verdade todas as noites",
+      "manter um horário de sono regular", "recuperar minha energia durante o descanso"]),
+    ("energia", "energia e vitalidade", ["energia", "vitalidade", "disposicao", "vigor", "ativac"], "beta",
+     ["acordar com disposição", "manter a energia ao longo do dia", "me mover com vigor",
+      "recuperar a energia rapidamente", "sentir o corpo leve e forte", "ter ânimo para os meus objetivos",
+      "respirar de forma ampla e revigorante", "cuidar do meu corpo como prioridade"]),
+    ("independencia", "independência", ["independen", "autonomia", "solitario", "sozinho", "lobo"], "theta",
+     ["me bastar sem depender de validação", "tomar minhas próprias decisões", "ter paz na minha própria companhia",
+      "seguir meu caminho mesmo sem aplauso", "construir minha estabilidade por conta própria",
+      "dizer não sem culpa", "pensar com a minha cabeça", "ser responsável pela minha vida"]),
+    ("sabedoria", "sabedoria", ["sabedoria", "sabio", "filosof", "estoic", "maturidade"], "theta",
+     ["aprender com a experiência de todos", "enxergar o que realmente importa", "agir com virtude e equilíbrio",
+      "aceitar o que não posso mudar", "buscar conhecimento todos os dias", "falar pouco e com peso",
+      "ver a situação de cima", "viver com propósito e simplicidade"]),
+    ("riqueza", "mentalidade de prosperidade", ["riqueza", "dinheiro", "prosper", "rico", "financ", "empreend"], "beta",
+     ["enxergar oportunidades de valor", "administrar meu dinheiro com inteligência", "construir patrimônio com paciência",
+      "agir como dono dos meus resultados", "negociar com firmeza e respeito", "investir em mim todos os dias",
+      "criar valor para muitas pessoas", "pensar a longo prazo sobre dinheiro"]),
+    ("fisico", "condicionamento físico", ["fisico", "treino", "academia", "musculo", "corpo", "forca"], "beta",
+     ["treinar com constância e técnica", "evoluir minha força a cada semana", "respeitar o descanso e a recuperação",
+      "manter uma alimentação que sustenta meus objetivos", "sentir orgulho do meu progresso", "treinar mesmo sem vontade",
+      "ter postura e mobilidade", "cuidar do meu corpo como uma ferramenta"]),
+    ("estudo", "aprendizado acelerado", ["estudo", "estudar", "aprend", "prova", "concurso", "faculdade"], "theta",
+     ["aprender qualquer assunto com rapidez", "estudar com foco e método", "revisar de forma inteligente",
+      "entender conceitos difíceis passo a passo", "manter a curiosidade como motor", "reter o que aprendo",
+      "fazer conexões entre as matérias", "manter a calma em provas e avaliações"]),
+    ("serenidade_ansiedade", "serenidade diante da ansiedade", ["ansiedade", "ansios", "nervos", "estresse", "preocup"], "alpha",
+     ["acalmar o ritmo da respiração em segundos", "reconhecer o pensamento e deixá-lo passar",
+      "voltar ao momento presente", "relaxar a mandíbula, os ombros e o peito", "agir em vez de remoer",
+      "confiar que consigo lidar com o que vier", "soltar o que não controlo", "me sentir seguro em meu corpo"]),
+    ("assertividade", "assertividade", ["assertiv", "firmeza", "limite", "imposicao"], "beta",
+     ["dizer o que penso com respeito", "estabelecer limites claros", "negar pedidos sem culpa",
+      "pedir o que preciso com objetividade", "manter minha posição com calma", "lidar com conflitos com maturidade",
+      "ser direto sem ser rude", "defender meu tempo e minha energia"]),
+    ("empatia", "empatia", ["empatia", "empat", "compreens", "acolher"], "alpha",
+     ["entender o que o outro sente", "ouvir sem julgar", "criar vínculos de confiança",
+      "responder com cuidado e firmeza", "perceber necessidades não ditas", "tratar as pessoas com respeito",
+      "me colocar no lugar do outro sem me perder", "construir relações saudáveis"]),
+    ("humor", "bom humor", ["humor", "alegria", "feliz", "leveza", "riso"], "alpha",
+     ["rir de mim mesmo com leveza", "encontrar graça em situações difíceis", "manter o ânimo em dias ruins",
+      "levar a vida com menos peso", "espalhar leveza ao meu redor", "sentir gratidão pelas pequenas coisas",
+      "cultivar pensamentos positivos e realistas", "celebrar cada pequena vitória"]),
+    ("intuicao", "intuição", ["intuic", "instinto", "sexto sentido"], "theta",
+     ["confiar nos meus instintos treinados", "sentir quando algo está fora do lugar", "decidir com clareza interior",
+      "perceber o momento certo de agir", "ouvir o corpo e a mente", "unir razão e sensibilidade",
+      "captar sinais sutis", "escolher com segurança"]),
+    ("organizacao", "organização", ["organiza", "ordem", "agenda", "metodo"], "alpha",
+     ["manter meu espaço e minha agenda em ordem", "dividir projetos grandes em etapas", "revisar meu dia com clareza",
+      "registrar o que importa", "cumprir prazos com tranquilidade", "simplificar o que é complicado",
+      "ter um sistema que funciona", "manter a mente leve por estar organizado"]),
+    ("vencedora", "mentalidade vencedora", ["vencedor", "vitoria", "sucesso", "ganhar", "campeao", "alto desempenho"], "beta",
+     ["pensar como um campeão", "preparar-me melhor que todos", "tratar cada dia como treino de vitória",
+      "buscar o melhor desempenho sem ansiedade", "aprender com quem é melhor", "manter fome de evolução",
+      "competir comigo mesmo", "entregar resultados consistentes"]),
+]
+
+TRACOS = {}
+PILARES = {}
+SINAIS = {}
+
+
+def _cap1(t):
+    return t[:1].upper() + t[1:]
+
+
+def _frases_hab(caps, templates):
+    return [t.replace("{c}", c) for c in caps for t in templates]
+
+
+def _frases_arq(art, caps, templates):
+    saida = []
+    for c in caps:
+        for t in templates:
+            saida.append(t.replace("{a}", art).replace("{A}", _cap1(art)).replace("{c}", c))
+    return saida
+
+
+def _registrar_tracos():
+    for chave, titulo, gatilhos, faixa, caps in TRACOS_DEF:
+        frases = _frases_hab(caps, TEMPL_HAB)
+        frases += [t.replace("{t}", titulo).replace("{T}", _cap1(titulo)) for t in TEMPL_TITULO]
+        TRACOS[chave] = {"gatilhos": gatilhos, "frases": frases, "faixa": faixa}
+        linhas = ["Você entra em contato com %s como uma qualidade que já existe em você e que cresce a cada dia." % titulo]
+        for i, c in enumerate(caps):
+            linhas.append(TEMPL_PILAR[i % len(TEMPL_PILAR)].replace("{c}", c))
+        linhas.append("O resultado é uma versão sua mais firme, mais clara e mais fiel ao que você decidiu ser.")
+        PILARES[chave] = (titulo.upper(), linhas)
+        palavra = titulo.split()[0]
+        SINAIS[chave] = [t.replace("{t}", titulo).replace("{k}", palavra) for t in TEMPL_SINAL]
+
+
+_registrar_tracos()
+
+
+# ===========================================================================
+# ARQUETIPOS COM FRASES DE IDENTIDADE
+# "subliminal para ser o Anticristo" gera "Eu sou o Anticristo e eu consigo
+# influenciar as massas." Para adicionar um novo, copie uma linha do bloco.
+# Formato: (nome, artigo+nome, [aliases sem acento], descricao, faixa,
+#           [tracos de apoio], "capacidade; capacidade; ...")
+# As capacidades ficam no infinitivo: "influenciar as massas".
+# ===========================================================================
+ARQUETIPOS = [
+    ("Anticristo", "o Anticristo", ["anticristo", "o anticristo", "anti cristo", "anti-cristo", "antichrist"],
+     "a presença magnética e a influência do Anticristo", "alpha", ["carisma", "lideranca", "autocontrole"],
+     "influenciar as massas; atrair multidões com um carisma impossível de ignorar; dar a cada palavra minha peso e autoridade; "
+     "questionar qualquer sistema sem medo; manter a mente fria no meio do caos; inspirar lealdade e devoção em quem me ouve; "
+     "enxergar o que os outros não percebem; transformar uma ideia em movimento; liderar com presença absoluta; convencer com calma e precisão"),
+    ("Lúcifer", "Lúcifer", ["lucifer", "satanas", "diabo"],
+     "o brilho, o orgulho e a autonomia de Lúcifer", "alpha", ["confianca", "independencia", "carisma"],
+     "brilhar com uma presença que domina qualquer ambiente; recusar a submissão e decidir meu próprio caminho; usar inteligência e elegância como armas; "
+     "ser o mais magnético da sala; manter orgulho e autocontrole ao mesmo tempo; transformar rebeldia em estratégia; falar com eloquência e confiança; nunca me curvar ao medo"),
+    ("Drácula", "Drácula", ["dracula", "conde dracula", "vlad dracula"],
+     "a elegância sombria e a autoridade imortal de Drácula", "theta", ["carisma", "paciencia", "observacao"],
+     "impor respeito com elegância silenciosa; manter uma presença hipnótica; pensar em séculos e não em dias; ter paciência de quem nunca tem pressa; "
+     "dominar o ambiente sem levantar a voz; guardar meus segredos com firmeza; ser magnético sem esforço; agir com calma absoluta na escuridão"),
+    ("Hades", "Hades", ["hades", "deus hades", "senhor do submundo"],
+     "a serenidade e o poder do senhor do submundo, Hades", "theta", ["calma", "riqueza", "sabedoria"],
+     "governar meu próprio mundo com justiça fria; manter calma diante de qualquer perda; ser dono das minhas riquezas e do meu destino; guardar meu poder em silêncio; "
+     "ser inabalável diante do medo; decidir com imparcialidade; enxergar o que está oculto; ter autoridade sem precisar de plateia"),
+    ("Zeus", "Zeus", ["zeus", "deus zeus", "rei dos deuses"],
+     "a autoridade e a força do rei dos deuses, Zeus", "beta", ["lideranca", "confianca", "coragem"],
+     "comandar com autoridade natural; agir com a força de um trovão; liderar os que estão ao meu redor; decidir com firmeza e justiça; ocupar o lugar mais alto que escolho; "
+     "inspirar respeito só com a presença; transformar poder em responsabilidade; manter o controle em qualquer tempestade"),
+    ("Odin", "Odin", ["odin", "odim", "pai de todos"],
+     "a sabedoria e o sacrifício por conhecimento de Odin", "theta", ["sabedoria", "estrategia", "estudo"],
+     "buscar sabedoria acima de tudo; enxergar o futuro através de padrões; sacrificar o conforto pelo conhecimento; liderar com visão e estratégia; "
+     "aprender com cada experiência; manter a mente afiada; falar com peso e propósito; ser sábio sem perder a coragem"),
+    ("Kratos", "Kratos", ["kratos", "fantasma de esparta"],
+     "a disciplina, a fúria controlada e a resiliência de Kratos", "beta", ["disciplina", "resiliencia", "autocontrole"],
+     "transformar fúria em disciplina; continuar mesmo depois de cair mil vezes; treinar sem reclamar; proteger quem importa para mim; enfrentar qualquer desafio de frente; "
+     "controlar minha raiva e usá-la como combustível; falar pouco e agir muito; me reerguer mais forte a cada derrota"),
+    ("Albert Wesker", "Albert Wesker", ["wesker", "albert wesker"],
+     "a superioridade fria e a velocidade mental de Albert Wesker", "beta", ["inteligencia_fria", "estrategia", "confianca"],
+     "pensar com superioridade e frieza; planejar cada passo com precisão; manter a calma absoluta sob pressão; agir rápido sem perder o controle; "
+     "enxergar tudo antes de os outros perceberem; manter a elegância em qualquer situação; ser sempre um passo à frente; evoluir além dos meus limites"),
+    ("Leon Kennedy", "Leon Kennedy", ["leon kennedy", "leon s kennedy", "leon re4"],
+     "a coragem, o sangue frio e o humor de Leon Kennedy", "beta", ["coragem", "calma", "humor"],
+     "manter a calma no meio do perigo; agir com coragem e precisão; resolver problemas sob pressão; proteger quem precisa de mim; manter o humor em qualquer situação; "
+     "treinar até virar instinto; pensar rápido e mirar certo; nunca perder a cabeça"),
+    ("Napoleão", "Napoleão", ["napoleao", "napoleao bonaparte"],
+     "a ambição, o comando e a decisão de Napoleão", "beta", ["lideranca", "estrategia", "vencedora"],
+     "comandar com confiança e decisão; agir rápido sob pressão; organizar recursos e pessoas com precisão; transformar obstáculos em oportunidades; unir ambição e disciplina; "
+     "liderar pelo exemplo; tomar decisões ousadas; inspirar quem está à minha volta"),
+    ("Alexandre, o Grande", "Alexandre, o Grande", ["alexandre o grande", "alexandre magno", "alexandre, o grande"],
+     "a coragem e a visão de conquista de Alexandre, o Grande", "beta", ["coragem", "lideranca", "vencedora"],
+     "conquistar objetivos que ninguém ousa tentar; liderar na frente; aprender com os melhores; pensar grande; inspirar lealdade; agir com coragem; "
+     "adaptar táticas a cada cenário; manter a ambição acesa"),
+    ("Júlio César", "Júlio César", ["julio cesar"],
+     "o carisma, a retórica e a audácia de Júlio César", "beta", ["comunicacao", "lideranca", "coragem"],
+     "falar de modo que multidões escutem; tomar decisões audaciosas no momento certo; conquistar aliados com carisma; liderar em tempos difíceis; equilibrar clemência e firmeza; "
+     "ver oportunidades onde outros veem risco; escrever meu próprio destino; ser lembrado por tudo que construo"),
+    ("Genghis Khan", "Genghis Khan", ["genghis khan", "gengis khan", "genghis"],
+     "a resiliência, a organização e a liderança de Genghis Khan", "beta", ["lideranca", "organizacao", "resiliencia"],
+     "construir algo enorme a partir do zero; unir pessoas diferentes em torno de um objetivo; recompensar mérito e lealdade; me adaptar rápido a qualquer terreno; "
+     "liderar com disciplina e visão; persistir quando tudo parece contra mim; organizar meu tempo e minha equipe com precisão; ter ambição sem limites"),
+    ("Marco Aurélio", "Marco Aurélio", ["marco aurelio", "imperador marco aurelio"],
+     "a serenidade e a razão estoica de Marco Aurélio", "alpha", ["sabedoria", "calma", "disciplina"],
+     "controlar o que depende de mim e aceitar o resto; manter a razão acima da emoção; agir com justiça todos os dias; encontrar calma em qualquer tempestade; "
+     "liderar com humildade; transformar obstáculos em caminho; praticar a disciplina diária; viver cada dia com propósito"),
+    ("Sun Tzu", "Sun Tzu", ["sun tzu", "suntzu", "arte da guerra"],
+     "a serenidade estratégica de Sun Tzu", "alpha", ["estrategia", "paciencia", "calma"],
+     "vencer antes da batalha com planejamento; conhecer a mim mesmo e o cenário; manter calma e paciência; agir no momento exato; me adaptar como a água; "
+     "escolher minhas batalhas e poupar energia; enxergar o terreno inteiro; decidir com serenidade"),
+    ("Maquiavel", "Maquiavel", ["maquiavel", "o principe"],
+     "a mente estratégica e pragmática de Maquiavel", "beta", ["estrategia", "inteligencia_fria", "observacao"],
+     "ler as intenções por trás de cada gesto; planejar vários passos à frente; agir com pragmatismo e frieza; controlar minhas emoções antes de decidir; "
+     "adaptar minha estratégia a cada cenário; pensar sempre a longo prazo; analisar poder e relações com clareza; construir respeito e reputação sólidos"),
+    ("Thomas Shelby", "Thomas Shelby", ["thomas shelby", "tommy shelby", "shelby"],
+     "a frieza e a visão de império de Thomas Shelby", "alpha", ["estrategia", "calma", "riqueza"],
+     "falar pouco e ser ouvido; manter a frieza em momentos de tensão; pensar como estrategista; construir um império do zero; impor respeito pela postura; "
+     "planejar em silêncio; tomar decisões firmes; ter presença e elegância"),
+    ("Batman", "o Batman", ["batman", "bruce wayne"],
+     "a disciplina e a preparação de Batman", "beta", ["disciplina", "fisico", "estrategia"],
+     "manter disciplina absoluta de corpo e mente; me preparar para qualquer cenário; controlar o medo e usá-lo a meu favor; pensar como um detetive; "
+     "persistir quando todos desistem; treinar sem pausa; agir com propósito e senso de justiça; dominar a mente sob pressão"),
+    ("Tony Stark", "Tony Stark", ["tony stark", "homem de ferro", "iron man"],
+     "a genialidade, a confiança e a criatividade de Tony Stark", "beta", ["criatividade", "confianca", "humor"],
+     "inventar soluções para qualquer problema; ter confiança total na minha inteligência; aprender qualquer coisa rápido; transformar falhas em upgrades; "
+     "unir humor, carisma e genialidade; construir o que ninguém construiu; pensar fora da caixa; agir sob pressão com criatividade"),
+    ("Sherlock Holmes", "Sherlock Holmes", ["sherlock", "sherlock holmes"],
+     "a observação e a dedução de Sherlock Holmes", "beta", ["observacao", "inteligencia_fria", "memoria"],
+     "observar detalhes que ninguém vê; deduzir a verdade a partir de pistas pequenas; manter a mente organizada como um palácio; pensar com lógica pura; "
+     "ficar focado até resolver; ler pessoas e ambientes em segundos; separar fatos de suposições; manter a curiosidade sempre acesa"),
+    ("Light Yagami", "Light Yagami", ["light yagami", "yagami light", "kira"],
+     "a mente brilhante e calculista de Light Yagami", "beta", ["inteligencia_fria", "estrategia", "autocontrole"],
+     "planejar cada passo com precisão; manter a mente fria e organizada; ler padrões e antecipar movimentos; agir com confiança absoluta; esconder minhas intenções com elegância; "
+     "transformar ideias em planos perfeitos; manter o autocontrole total; pensar vários passos à frente"),
+    ("L Lawliet", "L Lawliet", ["l lawliet", "ryuzaki", "l death note"],
+     "a dedução obsessiva e a mente fora da curva de L Lawliet", "beta", ["inteligencia_fria", "observacao", "criatividade"],
+     "deduzir a verdade com poucas pistas; pensar de forma não convencional; manter foco total em um problema até resolver; ler comportamentos com precisão; "
+     "calcular probabilidades com frieza; manter a mente ágil com doces e café; aceitar hipóteses incômodas; sustentar a curiosidade por horas"),
+    ("Ayanokoji Kiyotaka", "Ayanokoji Kiyotaka", ["ayanokoji", "ayanokoji kiyotaka", "kiyotaka ayanokoji", "kiyotaka"],
+     "a frieza analítica e a discrição de Ayanokoji Kiyotaka", "alpha", ["inteligencia_fria", "observacao", "autocontrole", "estrategia"],
+     "analisar tudo com frieza; observar sem ser notado; controlar minhas emoções; agir de forma eficiente e silenciosa; ler pessoas e situações com precisão; "
+     "manter a calma em qualquer cenário; planejar em silêncio; ser forte sem precisar provar nada"),
+    ("Gojo Satoru", "Gojo Satoru", ["gojo", "satoru gojo", "gojo satoru"],
+     "a confiança absoluta e a leveza de Gojo Satoru", "alpha", ["confianca", "humor", "carisma"],
+     "ter confiança absoluta em mim; unir leveza e poder; enxergar tudo com clareza total; ser o mais forte em qualquer cenário; inspirar e ensinar os outros; "
+     "transformar pressão em diversão; dominar minha energia; me sentir invencível com tranquilidade"),
+    ("Itachi Uchiha", "Itachi Uchiha", ["itachi", "itachi uchiha"],
+     "a calma profunda e a sabedoria de Itachi Uchiha", "theta", ["sabedoria", "calma", "observacao"],
+     "carregar fardos em silêncio; pensar com profundidade e estratégia; manter calma absoluta; enxergar além das aparências; colocar o propósito acima do conforto; "
+     "observar tudo antes de agir; agir com sabedoria; proteger quem importa para mim"),
+    ("Sasuke Uchiha", "Sasuke Uchiha", ["sasuke", "sasuke uchiha"],
+     "a determinação, o foco e o talento de Sasuke Uchiha", "beta", ["foco", "disciplina", "independencia"],
+     "treinar com foco obsessivo; transformar dor em evolução; manter uma postura fria e confiante; superar meus rivais e a mim mesmo; ser independente e determinado; "
+     "dominar minha técnica até a perfeição; falar pouco e provar com resultado; nunca parar de crescer"),
+    ("Kakashi Hatake", "Kakashi Hatake", ["kakashi", "kakashi hatake"],
+     "a calma, a técnica e a inteligência tática de Kakashi Hatake", "alpha", ["calma", "estrategia", "humor"],
+     "manter a calma e o humor sob pressão; analisar o adversário antes de agir; dominar muitas técnicas diferentes; ensinar e guiar com maturidade; ser leal aos meus princípios; "
+     "improvisar com inteligência; agir com tranquilidade em qualquer missão; aprender com cada erro"),
+    ("Naruto", "o Naruto", ["naruto", "naruto uzumaki"],
+     "a perseverança e a força de vontade de Naruto", "beta", ["resiliencia", "empatia", "coragem"],
+     "nunca desistir; transformar dor em força; conquistar respeito pela perseverança; acreditar em mim sem hesitar; me conectar com as pessoas; persistir até conseguir; "
+     "liderar pelo exemplo; ter energia inesgotável"),
+    ("Goku", "o Goku", ["goku", "son goku"],
+     "a evolução constante e a alegria de lutar de Goku", "beta", ["energia", "resiliencia", "humor"],
+     "evoluir sem limites; treinar com alegria e foco; superar meus limites a cada dia; manter a mente aberta; nunca desistir; ficar mais forte a cada desafio; "
+     "ter coragem diante de qualquer adversário; aprender com quem é mais forte"),
+    ("Vegeta", "o Vegeta", ["vegeta", "principe vegeta"],
+     "o orgulho, a disciplina de treino e a rivalidade saudável de Vegeta", "beta", ["disciplina", "vencedora", "fisico"],
+     "treinar mais do que qualquer um; transformar orgulho em motivação; superar meus limites todos os dias; usar a rivalidade para evoluir; manter a postura de príncipe; "
+     "nunca aceitar ser medíocre; voltar mais forte de cada derrota; ter foco total no meu objetivo"),
+    ("Levi Ackerman", "o Levi Ackerman", ["levi", "levi ackerman", "capitao levi"],
+     "a disciplina, a precisão e a frieza de Levi Ackerman", "beta", ["disciplina", "organizacao", "autocontrole"],
+     "agir com precisão impecável; manter disciplina e organização; ser eficiente sob qualquer pressão; falar pouco e executar muito; proteger quem confio; "
+     "manter a calma no caos; treinar até virar instinto; tomar decisões sem hesitar"),
+    ("Lelouch", "Lelouch", ["lelouch", "lelouch vi britannia"],
+     "a genialidade estratégica e o carisma de Lelouch", "beta", ["estrategia", "carisma", "comunicacao"],
+     "criar estratégias brilhantes; liderar multidões com um discurso; pensar muitos passos à frente; transformar desvantagem em vitória; inspirar quem me escuta; "
+     "manter a mente fria em qualquer jogo; usar a inteligência como arma; assumir responsabilidade pelas minhas escolhas"),
+    ("Madara Uchiha", "Madara Uchiha", ["madara", "madara uchiha"],
+     "o poder, a visão grandiosa e a confiança de Madara Uchiha", "alpha", ["confianca", "estrategia", "paciencia"],
+     "pensar em escala gigantesca; ter confiança absoluta no meu poder; manter a calma diante de qualquer ameaça; ter uma visão clara do futuro que quero; "
+     "inspirar respeito e temor reverente; evoluir de forma constante; ser paciente e persistente; nunca duvidar da minha força"),
+    ("Roronoa Zoro", "o Zoro", ["zoro", "roronoa zoro"],
+     "a lealdade, a disciplina e a determinação de Zoro", "beta", ["disciplina", "resiliencia", "fisico"],
+     "treinar além do limite; manter a lealdade aos meus objetivos; suportar a dor sem reclamar; ter foco total no meu sonho; não recuar diante de nada; "
+     "ficar mais forte a cada dia; manter a calma na batalha; cumprir minhas promessas"),
+    ("Monkey D. Luffy", "o Luffy", ["luffy", "monkey d luffy", "monkey luffy"],
+     "a liberdade, a coragem e o carisma de Luffy", "beta", ["coragem", "carisma", "independencia"],
+     "ser livre para escolher meu caminho; ter coragem para sonhar alto; atrair pessoas leais com meu carisma; nunca desistir do meu sonho; manter a alegria mesmo no perigo; "
+     "me levantar depois de cada queda; liderar com o coração; ficar mais forte a cada aventura"),
+    ("Saitama", "o Saitama", ["saitama", "one punch man"],
+     "a constância, a calma e a força de Saitama", "alpha", ["disciplina", "calma", "fisico"],
+     "treinar todos os dias sem falta; manter calma e leveza diante de tudo; ser forte sem precisar de reconhecimento; encarar qualquer desafio com tranquilidade; "
+     "ser consistente acima de tudo; não me abalar com críticas; viver com simplicidade e foco; superar o impossível com repetição"),
+    ("Sung Jin-Woo", "o Sung Jin-Woo", ["jin woo", "sung jin woo", "sung jinwoo", "solo leveling"],
+     "a evolução silenciosa e a disciplina de Sung Jin-Woo", "alpha", ["disciplina", "resiliencia", "fisico"],
+     "evoluir um nível todos os dias; treinar em silêncio até me tornar o mais forte; transformar fraqueza em poder; manter a frieza diante do perigo; "
+     "me levantar sempre que cair; agir com disciplina absoluta; liderar com firmeza; ultrapassar todos os meus limites"),
+    ("Guts", "o Guts", ["guts", "gatsu", "berserk"],
+     "a resistência brutal e a vontade inquebrável de Guts", "beta", ["resiliencia", "coragem", "fisico"],
+     "continuar de pé depois de qualquer golpe; carregar o peso do meu destino sem reclamar; lutar por quem importa; transformar dor em determinação; "
+     "enfrentar o impossível de frente; me recusar a ser vítima; treinar até o corpo obedecer; manter a vontade viva na escuridão"),
+    ("Thorfinn", "o Thorfinn", ["thorfinn", "vinland saga"],
+     "a maturidade e a transformação interior de Thorfinn", "theta", ["sabedoria", "autocontrole", "resiliencia"],
+     "trocar a violência pela força interior; aprender com meus erros e seguir adiante; construir um propósito maior; manter a calma na adversidade; "
+     "reconhecer minha própria evolução; ser forte sem precisar ferir; assumir minhas responsabilidades; viver com intenção"),
+    ("Miyamoto Musashi", "Miyamoto Musashi", ["musashi", "miyamoto musashi"],
+     "a maestria e a disciplina solitária de Miyamoto Musashi", "alpha", ["disciplina", "independencia", "foco"],
+     "treinar a mesma técnica até a maestria; viver com foco total no caminho; aprender com a natureza e com o silêncio; manter a mente livre de apego; "
+     "estudar o adversário antes de agir; seguir meu caminho sem aprovação; unir arte e disciplina; praticar todos os dias"),
+    ("Aquiles", "Aquiles", ["aquiles", "achilles"],
+     "a bravura e a excelência de Aquiles", "beta", ["coragem", "fisico", "vencedora"],
+     "buscar a excelência em tudo que faço; enfrentar qualquer rival com bravura; treinar para ser o melhor; honrar meus compromissos; "
+     "manter o orgulho a serviço do meu objetivo; agir com intensidade e foco; transformar fúria em desempenho; construir um legado"),
+    ("Nikola Tesla", "Nikola Tesla", ["tesla", "nikola tesla"],
+     "a imaginação visionária e a obsessão por ideias de Nikola Tesla", "theta", ["criatividade", "foco", "memoria"],
+     "visualizar invenções inteiras na minha mente; trabalhar com foco obsessivo por horas; conectar ciência e imaginação; manter a mente curiosa; "
+     "persistir diante da incompreensão; testar ideias com paciência; enxergar o que ainda não existe; manter a disciplina criativa"),
+    ("Leonardo da Vinci", "Leonardo da Vinci", ["da vinci", "leonardo da vinci", "leonardo davinci"],
+     "a curiosidade universal de Leonardo da Vinci", "theta", ["criatividade", "observacao", "estudo"],
+     "observar o mundo com curiosidade infinita; unir arte e ciência; anotar e testar cada ideia; aprender muitas áreas ao mesmo tempo; "
+     "desenhar o que penso para entender melhor; questionar tudo com serenidade; manter a mente sempre aberta; criar com paciência"),
+    ("Albert Einstein", "Albert Einstein", ["einstein", "albert einstein"],
+     "a curiosidade profunda e o pensamento visual de Albert Einstein", "theta", ["criatividade", "inteligencia_fria", "paciencia"],
+     "fazer perguntas que ninguém faz; imaginar o problema como um experimento mental; manter a curiosidade de criança; pensar com simplicidade profunda; "
+     "ter paciência com ideias difíceis; questionar o consenso com respeito; me divertir aprendendo; confiar no processo de descoberta"),
+    ("Bruce Lee", "o Bruce Lee", ["bruce lee"],
+     "a fluidez, a disciplina e a filosofia de Bruce Lee", "beta", ["fisico", "disciplina", "sabedoria"],
+     "ser como a água e me adaptar a qualquer forma; treinar com intensidade e inteligência; manter o foco no essencial; unir corpo e mente; "
+     "me expressar com honestidade; eliminar o que é inútil; evoluir todos os dias; agir sem hesitar"),
+    ("Sigma", "um Sigma", ["sigma", "homem sigma", "lobo solitario"],
+     "a independência silenciosa do arquétipo Sigma", "theta", ["independencia", "observacao", "calma"],
+     "ser totalmente independente; me bastar sem precisar de validação; observar sem precisar ser notado; manter foco no meu caminho; ter paz na solidão; "
+     "agir no meu próprio ritmo; ter autonomia total; inspirar respeito silencioso"),
+    ("Alfa", "um Alfa", ["alfa", "homem alfa", "lobo alfa"],
+     "a liderança calma e a postura firme do arquétipo Alfa", "beta", ["lideranca", "confianca", "assertividade"],
+     "liderar com calma; manter postura firme; ter confiança natural; decidir sem hesitar; assumir responsabilidade; cuidar de quem está comigo; "
+     "me impor com respeito; manter disciplina constante"),
+    ("Estoico", "um Estoico", ["estoico", "estoicismo", "estoica"],
+     "a serenidade e a razão do estoicismo", "alpha", ["sabedoria", "calma", "autocontrole"],
+     "manter a calma diante de qualquer adversidade; focar só no que posso controlar; transformar obstáculos em treino; agir com virtude e sem reclamar; "
+     "aceitar o que não posso mudar; manter a mente tranquila; praticar a gratidão todos os dias; viver com propósito e simplicidade"),
+    ("Samurai", "um Samurai", ["samurai", "bushido"],
+     "a honra, a disciplina e o foco do caminho do samurai", "alpha", ["disciplina", "foco", "coragem"],
+     "agir com honra e disciplina; manter a mente serena como a água; treinar a mesma técnica até a perfeição; cumprir minha palavra sem falhar; "
+     "enfrentar o medo com calma; viver com foco total no presente; respeitar meus limites e superá-los; ser leal aos meus princípios"),
+    ("Espartano", "um Espartano", ["espartano", "esparta", "leonidas"],
+     "a coragem, a disciplina e a resistência de um guerreiro espartano", "beta", ["coragem", "disciplina", "fisico"],
+     "suportar o desconforto sem reclamar; treinar com disciplina militar; manter coragem diante de qualquer inimigo; viver com simplicidade e força; "
+     "manter a formação mesmo sob pressão; proteger meu território e minha mente; dominar meu corpo e minha vontade; falar pouco e agir com firmeza"),
+    ("Monge Shaolin", "um Monge Shaolin", ["monge shaolin", "shaolin", "monge"],
+     "a paz interior, o foco e a disciplina de um monge shaolin", "theta", ["calma", "foco", "disciplina"],
+     "manter a mente em paz; unir corpo, mente e respiração; treinar com paciência por anos; agir sem pressa e sem hesitação; controlar minhas emoções com facilidade; "
+     "viver o momento presente; ter disciplina sem esforço; encontrar força na calma"),
+    ("Viking", "um Viking", ["viking", "vikings", "ragnar"],
+     "a ousadia, a resistência e a vontade de explorar de um viking", "beta", ["coragem", "resiliencia", "lideranca"],
+     "navegar rumo ao desconhecido sem medo; suportar o frio e o cansaço; liderar com ousadia e lealdade; lutar com honra; "
+     "construir algo duradouro; explorar novos horizontes; manter o humor na adversidade; honrar a minha palavra"),
+    ("Mestre Jedi", "um Mestre Jedi", ["jedi", "mestre jedi", "yoda"],
+     "o equilíbrio, a calma e o autocontrole de um Mestre Jedi", "alpha", ["calma", "autocontrole", "sabedoria"],
+     "manter a mente em equilíbrio; agir com calma e clareza; sentir o momento presente; controlar o medo e a raiva; confiar na intuição treinada; "
+     "ensinar com paciência; escolher a paz sempre que possível; manter a disciplina interior"),
+]
+
+PERSONAGENS = {}          # nome -> (aliases, tracos, descricao)
+ABERTURAS_ID = {}         # nome -> frases de abertura
+_ARQ_POR_ALIAS = []       # (alias, nome, artigo, capacidades)
+
+
+def _caps(texto):
+    return [c.strip() for c in texto.split(";") if c.strip()]
+
+
+def _faixa_exp(f):
+    return f if f in FAIXAS else "alpha"
+
+
+def _registrar_arquetipos():
+    for nome, art, aliases, descr, faixa, apoio, caps_txt in ARQUETIPOS:
+        caps = _caps(caps_txt)
+        for al in aliases:
+            _ARQ_POR_ALIAS.append((al, nome, art, caps))
+        chave = "id_" + re.sub(r"[^a-z0-9]+", "_", sem_acento(nome)).strip("_")
+        TRACOS[chave] = {"gatilhos": [], "frases": _frases_arq(art, caps, TEMPL_IDENT), "faixa": _faixa_exp(faixa)}
+        linhas = [
+            "Você absorve %s como referência de identidade e a vive como sua." % descr,
+            "A partir de agora, você é %s: a mente, a postura e a voz seguem esse padrão." % art,
+        ]
+        linhas += ["Você sabe %s com naturalidade crescente." % c for c in caps]
+        linhas.append("Esse padrão não é uma máscara: é uma versão sua que você treina todos os dias.")
+        PILARES[chave] = ("IDENTIDADE: %s" % nome.upper(), linhas)
+        SINAIS[chave] = [
+            "Sinal 'Identidade %s': inspire 4s, segure 2s, solte 6s e repita mentalmente 'Eu sou %s'." % (nome, art),
+            "Âncora de identidade: pressione polegar e indicador juntos e pense 'Eu consigo %s'." % caps[0],
+            "Comando mental: 'Eu sou %s e eu consigo %s'." % (art, caps[1]),
+            "Comando mental: 'Mente fria, presença total, identidade firme'.",
+        ]
+        PERSONAGENS[nome] = (list(aliases), [chave] + [t for t in apoio if t in TRACOS], descr)
+        ABERTURAS_ID[nome] = [
+            "Eu sou %s." % art,
+            "Eu carrego %s dentro de mim em cada pensamento." % art,
+            "Eu me reconheço como %s." % art,
+        ]
+    _ARQ_POR_ALIAS.sort(key=lambda x: -len(x[0]))
+
+
+_registrar_arquetipos()
+
+
+def _achar_arquetipo(alvo):
+    chave = sem_acento(alvo)
+    for al, nome, art, caps in _ARQ_POR_ALIAS:
+        if re.search(r"(?<![a-z0-9])" + re.escape(al) + r"(?![a-z0-9])", chave):
+            return nome, art, caps
+    return None
+
+
+def _base_alvo(alvo, limite=60):
+    return re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:limite] or "o que desejo"
+
+
+def frases_identidade(alvo, identidade=True):
+    """Alvo fora da biblioteca: afirmacoes de IDENTIDADE (ate 24, embaralhadas)."""
+    achado = _achar_arquetipo(alvo)
+    if achado:
+        _n, art, caps = achado
+        frases = _frases_arq(art, caps, TEMPL_IDENT)
+    else:
+        art = _base_alvo(alvo)
+        frases = _frases_arq(art, CAPS_GENERICAS, TEMPL_IDENT)
+    random.Random(time.time_ns()).shuffle(frases)
+    return frases[:24]
+
+
+def frases_extras_id(alvo, n, identidade=True):
+    """Completador: n frases de identidade distintas (passo coprimo, sem repetir)."""
+    achado = _achar_arquetipo(alvo)
+    if achado:
+        _n, art, caps = achado
+    else:
+        art, caps = _base_alvo(alvo), CAPS_GENERICAS
+    templates = TEMPL_IDENT
+    total = len(templates) * len(caps) * len(CAUDAS)
+    passo = 7919
+    while math.gcd(passo, total) != 1:
+        passo += 2
+    saida = []
+    for i in range(n):
+        k = (i * passo) % total
+        t = templates[k % len(templates)]
+        k //= len(templates)
+        c = caps[k % len(caps)]
+        k //= len(caps)
+        cauda = CAUDAS[k % len(CAUDAS)]
+        txt = t.replace("{a}", art).replace("{A}", _cap1(art)).replace("{c}", c).rstrip(".")
+        if cauda:
+            txt += ", " + cauda
+        camada = i // total
+        if camada:
+            txt += " (reforço %d)" % (camada + 1)
+        saida.append(txt + ".")
+    return saida
+
+
+# ===========================================================================
+# RECONHECIMENTO DO PEDIDO (amplo entendimento)
+# ===========================================================================
+SUBL_GATILHO_RE = re.compile(r"(subliminal|subliminar|binaural)")
+
+# Temas BLOQUEADOS (autolesao, suicidio, dano a terceiros...). Vale para o
+# pedido do usuario E para tudo que o modelo de linguagem devolver.
+BLOQUEIO_RE = re.compile(
+    r"(suicid|automutil|autolesa|auto\s*les|me\s+matar|me\s+cortar|quero\s+morrer|"
+    r"matar\s+(pessoas|alguem|todos)|machucar\s+(os\s+)?outr|torturar|estupr|"
+    r"pedofil|abuso\s+infantil|anorexi|bulimi)"
+)
+
+SUBL_FILLER = {
+    "um", "uma", "o", "a", "os", "as", "de", "do", "da", "dos", "das", "para",
+    "pra", "ser", "ter", "com", "sobre", "audio", "afirmacoes", "afirmacao",
+    "personagem", "caracteristica", "caracteristicas", "quero", "e", "me",
+    "tornar", "ficar", "como", "igual", "que", "seja", "em", "no", "na",
+    "faca", "gere", "gera", "crie", "cria", "binaural", "subliminal",
+    "subliminar", "frequencia", "frequencias", "por", "favor", "pfv",
+}
+SUBL_FILLER_EXTRA = {
+    "codigo", "codigos", "script", "scripts", "programa", "programas", "arquivo",
+    "py", "python", "termux", "audios", "faixa", "gerador", "faz", "fazer",
+    "gerar", "criar", "manda", "mande", "monta", "monte", "montar", "ai", "ae",
+    "pode", "poderia", "consegue", "voce", "vc", "mano", "irmao", "mim", "pro",
+    "pros", "pras", "frases", "frase", "mantra", "mantras", "mentalidade",
+    "baseado", "baseada", "inspirado", "inspirada", "virar", "algo", "isso",
+    "tipo", "ao", "aos", "pelo", "pela", "novo", "nova", "completo", "completa",
+    "transformar", "parecido", "parecida", "agora", "blz", "pls", "please",
+    "beneficio", "beneficios", "sinal", "sinais", "gatilho", "gatilhos",
+    "ancora", "ancoras", "pilar", "pilares", "quantos", "quantas", "quanto",
+    "varios", "varias", "muitos", "muitas", "diversos", "diversas", "lista",
+    "itens", "item", "escreva", "escreve", "escrever", "preciso", "exatos",
+    "exatas", "tlgd", "entao", "bem", "grande", "enorme", "gigante",
+}
+SUBL_FILLER_TODOS = SUBL_FILLER | SUBL_FILLER_EXTRA
+
+PEDIDO_FORTE_RE = re.compile(r"(?<![a-z])(afirmac\w*|mantras?|reprogram\w*|autossugest\w*)")
+PEDIDO_RE = re.compile(
+    r"(?<![a-z])(codigos?|scripts?|programas?|arquivo|audios?|faixa|gerador|"
+    r"python|termux)(?![a-z])"
+)
+IDENTIDADE_RE = re.compile(
+    r"(?<![a-z])(para ser|pra ser|quero ser|de ser|para ter|pra ter|quero ter|"
+    r"para ficar|pra ficar|para virar|pra virar|me tornar|me transformar|virar|"
+    r"igual (a|ao|o)|como (o|a)|parecido com|mentalidade d\w*)(?![a-z])"
+)
+IDENTIDADE_FORTE_RE = re.compile(
+    r"(?<![a-z])(para ser|pra ser|quero ser|me tornar|me transformar|"
+    r"para virar|pra virar)(?![a-z])"
+)
+SOBRE_RE = re.compile(r"(?<![a-z])(sobre|baseado|baseada|inspirado|inspirada)(?![a-z])")
+
+# Quantidade: "15 afirmacoes", "50 beneficios", "30 sinais", "20 de beneficios".
+QTD_RE = re.compile(
+    r"(?<!\d)(\d{1,6})\s*(?:de\s+)?"
+    r"(afirma\w*|frases?|benef\w*|pilares?|sina(?:l|is)|gatilhos?|[aâ]ncoras?)",
+    re.I,
+)
+BENEF_SINAL_RE = re.compile(
+    r"(?<![a-z])(beneficios?|pilares?|sinais|sinal|gatilhos?|ancoras?)(?![a-z])"
+)
+VERBO_PEDIDO_RE = re.compile(
+    r"(?<![a-z])(faca|faz|fazer|gere|gera|gerar|crie|cria|criar|monte|monta|montar|"
+    r"manda|mande|escreva|escreve|escrever|me de|preciso|quero|pode|poderia|consegue)"
+    r"(?![a-z])"
+)
+PERGUNTA_RE = re.compile(
+    r"(?<![a-z])(quais|qual|o que|oq|por que|porque|pra que|para que serve|serve|"
+    r"como funciona|explica|explique|me fale|me diga|saber)(?![a-z])"
+)
+
+
+def _normalizar_pedido(texto):
+    """Troca separadores como / \\ | por espaco (mantem o mesmo tamanho)."""
+    return re.sub(r"[/\\|]", " ", texto or "")
+
+
+def _resolver_perfil(alvo):
+    chave = sem_acento(alvo)
+    achados = []
+    for nome, (aliases, tracos, descr) in PERSONAGENS.items():
+        for alias in aliases:
+            if re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", chave):
+                achados.append((len(alias), nome, alias))
+    nome_p = descr = None
+    tracos = []
+    resto = chave
+    if achados:
+        achados.sort(reverse=True)
+        _, nome_p, alias = achados[0]
+        tracos = list(PERSONAGENS[nome_p][1])
+        descr = PERSONAGENS[nome_p][2]
+        resto = chave.replace(alias, " ")
+    for tr, info in TRACOS.items():
+        if tr not in tracos and any(g in resto for g in info["gatilhos"]):
+            tracos.append(tr)
+    return nome_p, descr, tracos[:8]
+
+
+def pedido_subliminal(texto):
+    """Decide se a mensagem e um pedido de subliminal (amplo entendimento)."""
+    na = sem_acento(_normalizar_pedido(texto))
+    if not na.strip():
+        return False
+    if SUBL_GATILHO_RE.search(na) or PEDIDO_FORTE_RE.search(na):
+        return True
+    if BENEF_SINAL_RE.search(na):
+        if QTD_RE.search(na):
+            return True
+        if (PEDIDO_RE.search(na) or VERBO_PEDIDO_RE.search(na)) and not PERGUNTA_RE.search(na):
+            return True
+    nome_p, _, tracos = _resolver_perfil(na)
+    pedido = bool(PEDIDO_RE.search(na))
+    identidade = bool(IDENTIDADE_RE.search(na))
+    if nome_p and (pedido or identidade):
+        return True
+    if tracos and pedido and (identidade or SOBRE_RE.search(na)):
+        return True
+    if pedido and IDENTIDADE_FORTE_RE.search(na):
+        return True
+    return False
+
+
+def _categoria_qtd(palavra):
+    p = sem_acento(palavra)
+    if p.startswith(("afirma", "frase")):
+        return "frases"
+    if p.startswith(("benef", "pilar")):
+        return "beneficios"
+    return "sinais"
+
+
+def _extrair_qtds(texto):
+    """Le TODAS as quantidades do pedido, limitadas por LIMITE_ITENS (config)."""
+    qtds = {"frases": None, "beneficios": None, "sinais": None}
+    for m in QTD_RE.finditer(sem_acento(texto)):
+        qtds[_categoria_qtd(m.group(2))] = max(1, min(LIMITE_ITENS, int(m.group(1))))
+    return qtds
+
+
+def _limpar_bordas(palavras):
+    while palavras and sem_acento(palavras[0].strip("\"'.,!?:")) in SUBL_FILLER_TODOS:
+        palavras.pop(0)
+    while palavras and sem_acento(palavras[-1].strip("\"'.,!?:")) in SUBL_FILLER_TODOS:
+        palavras.pop()
+    return palavras
+
+
+def _extrair_alvo(texto):
+    texto = _normalizar_pedido(QTD_RE.sub(" ", texto or ""))
+    na = sem_acento(texto)
+    mesma = len(na) == len(texto)
+    m = SUBL_GATILHO_RE.search(na)
+    if m:
+        ini = m.end()
+    else:
+        achados = [r.search(na) for r in (PEDIDO_FORTE_RE, PEDIDO_RE)]
+        achados = [a for a in achados if a]
+        ini = min(achados, key=lambda a: a.start()).end() if achados else 0
+    resto = texto[ini:] if mesma else na[ini:]
+    palavras = _limpar_bordas(resto.split())
+    if not palavras and ini:
+        palavras = _limpar_bordas((texto if mesma else na).split())
+    alvo = " ".join(palavras).strip(" \"'.,!?:")
+    return alvo[:80]
+
+
+def _slug(texto):
+    s = re.sub(r"[^a-z0-9]+", "_", sem_acento(texto)).strip("_")
+    return (s or "subliminal")[:24]
+
+
+# ===========================================================================
+# MONTAGEM DAS LISTAS (frases, pilares, sinais)
+# ===========================================================================
+def _montar_frases(tracos, nome_p, descr, limite=30):
+    listas = [TRACOS[t]["frases"] for t in tracos if t in TRACOS]
+    frases, vistos, i = [], set(), 0
+    while len(frases) < limite and any(i < len(l) for l in listas):
+        for l in listas:
+            if i < len(l) and l[i] not in vistos and len(frases) < limite:
+                vistos.add(l[i])
+                frases.append(l[i])
+        i += 1
+    random.Random(time.time_ns()).shuffle(frases)
+    if nome_p:
+        aberturas = ABERTURAS_ID.get(nome_p) or [
+            "Eu incorporo %s na minha vida." % descr,
+            "Eu cultivo as qualidades de %s do meu jeito." % nome_p,
+        ]
+        for k, ab in enumerate(aberturas):
+            frases.insert(k, ab)
+    return frases
+
+
+def _frases_genericas(alvo):
+    base = _base_alvo(alvo)
+    return [
+        "Eu desenvolvo %s a cada dia." % base,
+        "Eu cultivo %s com constância." % base,
+        "Cada dia eu fico mais forte em %s." % base,
+        "Eu mereço conquistar %s." % base,
+        "Minha mente e meu corpo apoiam %s." % base,
+        "Eu pratico %s com prazer e disciplina." % base,
+        "Eu evoluo em %s todos os dias." % base,
+        "Eu acredito na minha capacidade de dominar %s." % base,
+    ]
+
+
+def _montar_lista(biblioteca, tracos, limite):
+    listas = [biblioteca[t] for t in tracos if t in biblioteca]
+    itens, vistos, i = [], set(), 0
+    while len(itens) < limite and any(i < len(l) for l in listas):
+        for l in listas:
+            if i < len(l) and l[i] not in vistos and len(itens) < limite:
+                vistos.add(l[i])
+                itens.append(l[i])
+        i += 1
+    return itens
+
+
+def _montar_pilares(tracos, nome_p, descr):
+    pilares = []
+    if nome_p:
+        pilares.append(
+            {
+                "titulo": "♤ O ARQUÉTIPO: %s ♤" % nome_p.upper(),
+                "linhas": [
+                    "Você absorve %s como referência de mentalidade e a adapta ao seu próprio caminho." % descr,
+                    "O arquétipo não é uma máscara a vestir; é um padrão de pensamento que você estuda, "
+                    "entende e incorpora com autenticidade.",
+                    "Cada pilar a seguir descreve uma das qualidades que formam esse padrão e que você "
+                    "treina um pouco mais a cada dia.",
+                ],
+            }
+        )
+    for t in tracos:
+        if t in PILARES:
+            titulo, linhas = PILARES[t]
+            pilares.append({"titulo": "♤ %s ♤" % titulo, "linhas": list(linhas)})
+    return pilares
+
+
+def _pilares_de_lista(beneficios, alvo):
+    nome = re.sub(r"[^\w\s\-]", "", alvo, flags=re.U).strip()[:40].upper() or "OBJETIVO"
+    return [{"titulo": "♤ BENEFÍCIOS: %s ♤" % nome, "linhas": list(beneficios)}]
+
+
+def _montar_sinais(tracos, nome_p, limite=10):
+    itens = _montar_lista(SINAIS, tracos, limite)
+    nome = nome_p or "o arquétipo"
+    itens.insert(
+        0,
+        "Sinal mestre 'Protocolo %s': inspire 4s, segure 2s, solte 6s e repita mentalmente "
+        "a palavra-chave do arquétipo para ativar o estado desejado." % nome,
+    )
+    return itens
+
+
+def _beneficios_genericos(alvo):
+    base = _base_alvo(alvo)
+    return [
+        "Desenvolver %s de forma consistente, dia após dia." % base,
+        "Ganhar clareza mental e foco para evoluir em %s." % base,
+        "Construir hábitos sólidos que sustentam %s." % base,
+        "Aumentar a confiança na própria capacidade em %s." % base,
+        "Manter a mente fria e estratégica ao praticar %s." % base,
+        "Transformar %s em parte natural da sua identidade." % base,
+    ]
+
+
+def _sinais_genericos(alvo):
+    base = _base_alvo(alvo, 40)
+    return [
+        "Sinal mestre 'Protocolo Foco': inspire 4s, segure 2s, solte 6s e pense '%s'." % base,
+        "Sinal 'Âncora': pressione polegar e indicador juntos e pense 'agora' antes de agir.",
+        "Comando mental: 'Um passo de cada vez' ao sentir dispersão.",
+        "Comando mental: 'Mente fria, decisão clara' antes de qualquer escolha importante.",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# COMPLETADOR LOCAL (garante a quantidade pedida mesmo sem LLM)
+# Gera combinacoes embaralhadas; passada a ultima, reinicia com "(reforço N)".
+# ---------------------------------------------------------------------------
+_VERBOS_B = [
+    "Desenvolver", "Fortalecer", "Aprimorar", "Consolidar", "Ampliar", "Refinar",
+    "Sustentar", "Treinar", "Aprofundar", "Estabilizar", "Potencializar", "Blindar",
+    "Cultivar", "Dominar", "Expandir", "Lapidar", "Automatizar", "Elevar",
+    "Calibrar", "Integrar", "Estruturar", "Aguçar", "Solidificar", "Acelerar",
+]
+_FACETAS_B = [
+    "a clareza mental", "o foco sustentado", "a disciplina diária", "o autocontrole emocional",
+    "a leitura de padrões", "a tomada de decisão fria", "a paciência estratégica", "a confiança tranquila",
+    "a consistência de hábitos", "a capacidade de análise", "a calma sob pressão", "a memória e o raciocínio",
+    "a visão de longo prazo", "a autonomia", "a resiliência mental", "a presença e a postura",
+    "a comunicação precisa", "a organização das prioridades", "a percepção de detalhes", "a energia mental",
+]
+_COMPL_B = [
+    "dia após dia", "com constância", "sem pressa e sem pausa", "de forma natural", "com precisão crescente",
+    "mesmo sob pressão", "a cada repetição", "de maneira duradoura", "com mente fria", "em cada decisão",
+]
+_TECNICAS_S = [
+    "Respiração 4-2-6", "Âncora de polegar e indicador", "Palavra-chave silenciosa", "Comando mental",
+    "Pausa de 3 segundos", "Olhar fixo em um ponto", "Postura ereta e ombros soltos", "Contagem regressiva de 5 a 1",
+    "Mão no peito", "Inspiração profunda pelo nariz",
+]
+_GATILHOS_S = [
+    "ao acordar", "antes de uma decisão importante", "ao sentir dispersão", "antes de estudar ou treinar",
+    "ao notar ansiedade", "antes de uma conversa difícil", "ao iniciar uma tarefa", "ao deitar para dormir",
+    "ao sentir pressa", "após um erro",
+]
+_MANTRAS_S = [
+    "Mente fria, decisão clara", "Um passo de cada vez", "Eu observo, entendo e ajo", "Calma é poder",
+    "Foco total no agora", "Eu escolho com estratégia",
+]
+_TEMPL_F = [
+    "Eu desenvolvo %s", "Eu cultivo %s", "Eu domino %s", "Eu evoluo em %s", "Eu pratico %s", "Eu fortaleço %s",
+    "Eu aprofundo %s", "Eu vivo %s", "Eu mereço conquistar %s", "Eu confio na minha capacidade em %s",
+    "Minha mente sustenta %s", "Meu corpo apoia %s",
+]
+_COMPL_F = [
+    "a cada dia", "com constância", "com mente fria", "com naturalidade", "com disciplina", "com prazer",
+    "a cada respiração", "sem esforço", "com clareza", "com paciência", "com foco total", "de forma duradoura",
+]
+
+
+def _combinar(n, formato, *listas):
+    """n textos distintos a partir do produto das listas (ordem embaralhada)."""
+    total = 1
+    for l in listas:
+        total *= len(l)
+    passo = 7919
+    while math.gcd(passo, total) != 1:
+        passo += 2
+    saida = []
+    for i in range(n):
+        k = (i * passo) % total
+        partes = []
+        for l in listas:
+            partes.append(l[k % len(l)])
+            k //= len(l)
+        txt = formato % tuple(partes)
+        camada = i // total
+        if camada:
+            txt = "%s (reforço %d)" % (txt.rstrip("."), camada + 1) + "."
+        saida.append(txt)
+    return saida
+
+
+def _completar(existentes, n, gerar):
+    """Devolve exatamente n itens: usa os existentes e completa com 'gerar(m)'."""
+    itens = list(existentes)
+    if len(itens) >= n:
+        return itens[:n]
+    vistos = {sem_acento(x) for x in itens}
+    for cand in gerar(n + len(itens)):
+        if len(itens) >= n:
+            break
+        chave = sem_acento(cand)
+        if chave not in vistos:
+            vistos.add(chave)
+            itens.append(cand)
+    return itens
+
+
+def _frases_extras(alvo, n):
+    base = _base_alvo(alvo)
+    return _combinar(n, "%s %s.", [t % base for t in _TEMPL_F], _COMPL_F)
+
+
+def _beneficios_locais(alvo, n):
+    base = _base_alvo(alvo)
+    return _combinar(n, "%s %s com base em %s, %s.", _VERBOS_B, _FACETAS_B, [base], _COMPL_B)
+
+
+def _sinais_locais(alvo, n):
+    base = _base_alvo(alvo, 40)
+    mantras = list(_MANTRAS_S) + ["Eu domino %s" % base, "%s vive em mim" % base]
+    return _combinar(n, "Sinal '%s' %s: execute e repita mentalmente '%s'.", _TECNICAS_S, _GATILHOS_S, mantras)
+
+
+def _linhas_pilares(tracos):
+    linhas = []
+    for t in tracos:
+        if t in PILARES:
+            linhas.extend(PILARES[t][1])
+    return linhas
+
+
+# ===========================================================================
+# TEMPLATE DO COMPILADOR DE SOM (roda no Termux; 1 hora de audio binaural)
+# Marcadores @@...@@ sao trocados pela Skynet. Nao use aspas triplas simples aqui.
+# ===========================================================================
+SUBL_TEMPLATE = r'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Subliminal + binaural gerado pela Skynet Evolution v32.0 (so biblioteca padrao).
+# Requisitos no Termux:  pkg install python espeak   |   termux-setup-storage
+import array
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import wave
+
+NOME = @@NOME_JSON@@
+FRASES = @@FRASES_JSON@@
+PILARES = @@PILARES_JSON@@
+SINAIS = @@SINAIS_JSON@@
+BASE_HZ = @@BASE@@
+BATIDA_HZ = @@BEAT@@
+MINUTOS = @@MIN@@
+SLUG = "@@SLUG@@"
+
+SR = 16000          # taxa de amostragem (menor = arquivo menor)
+BLOCO_S = 300       # o bloco de 5 minutos e repetido ate completar MINUTOS
+MAX_VOZES = 90      # maximo de frases sintetizadas por bloco
+VOL_TOM = 0.30      # volume do tom binaural (0 a 1)
+VOL_VOZ = 0.07      # volume da voz: baixo de proposito (subliminal)
+FADE_S = 20         # fade in e fade out em segundos
+VELOCIDADES = (150, 175)
+
+
+def achar_espeak():
+    for nome in ("espeak-ng", "espeak"):
+        caminho = shutil.which(nome)
+        if caminho:
+            return caminho
+    return None
+
+
+def tom_1s():
+    """1 segundo de tom estereo: esquerda = BASE_HZ, direita = BASE_HZ + BATIDA_HZ.
+    Frequencias inteiras => 1 segundo se repete sem estalo."""
+    dados = array.array("h")
+    amp = int(32767 * VOL_TOM)
+    for i in range(SR):
+        t = i / SR
+        dados.append(int(amp * math.sin(2 * math.pi * BASE_HZ * t)))
+        dados.append(int(amp * math.sin(2 * math.pi * (BASE_HZ + BATIDA_HZ) * t)))
+    return dados
+
+
+def ler_wav_mono(caminho):
+    with wave.open(caminho, "rb") as w:
+        canais, largura, taxa = w.getnchannels(), w.getsampwidth(), w.getframerate()
+        bruto = w.readframes(w.getnframes())
+    if largura != 2:
+        return array.array("h"), taxa
+    amostras = array.array("h")
+    amostras.frombytes(bruto)
+    if sys.byteorder == "big":
+        amostras.byteswap()
+    if canais > 1:
+        amostras = amostras[::canais]
+    return amostras, taxa
+
+
+def reamostrar(amostras, taxa_in, taxa_out):
+    if taxa_in == taxa_out or not amostras:
+        return amostras
+    n_out = int(len(amostras) * taxa_out / taxa_in)
+    saida = array.array("h")
+    passo = taxa_in / taxa_out
+    ultimo = len(amostras) - 1
+    for i in range(n_out):
+        pos = i * passo
+        j = int(pos)
+        f = pos - j
+        a = amostras[min(j, ultimo)]
+        b = amostras[min(j + 1, ultimo)]
+        saida.append(int(a + (b - a) * f))
+    return saida
+
+
+def falar(espeak, texto, velocidade, destino):
+    try:
+        subprocess.run(
+            [espeak, "-v", "pt-br", "-s", str(velocidade), "-w", destino, texto],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True,
+        )
+        return os.path.exists(destino) and os.path.getsize(destino) > 44
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def sintetizar_vozes(espeak):
+    """Sintetiza ate MAX_VOZES frases (embaralhadas) e devolve listas de amostras mono."""
+    escolhidas = list(FRASES)
+    random.shuffle(escolhidas)
+    escolhidas = escolhidas[:MAX_VOZES]
+    vozes = []
+    pasta = tempfile.mkdtemp(prefix="skynet_")
+    try:
+        for n, texto in enumerate(escolhidas, 1):
+            destino = os.path.join(pasta, "v%d.wav" % n)
+            if falar(espeak, texto, random.choice(VELOCIDADES), destino):
+                amostras, taxa = ler_wav_mono(destino)
+                vozes.append(reamostrar(amostras, taxa, SR))
+            if n % 10 == 0 or n == len(escolhidas):
+                print("  vozes: %d/%d" % (n, len(escolhidas)))
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    return vozes
+
+
+def montar_bloco(vozes):
+    """Bloco de BLOCO_S segundos: tom repetido + vozes baixinhas espalhadas."""
+    bloco = tom_1s() * BLOCO_S
+    total = BLOCO_S * SR
+    if not vozes:
+        return bloco
+    pos = random.randint(1, 3) * SR
+    ordem = 0
+    while True:
+        voz = vozes[ordem % len(vozes)]
+        ordem += 1
+        if pos + len(voz) >= total:
+            break
+        for k, v in enumerate(voz):
+            x = int(v * VOL_VOZ)
+            i = 2 * (pos + k)
+            a = bloco[i] + x
+            b = bloco[i + 1] + x
+            bloco[i] = 32767 if a > 32767 else (-32768 if a < -32768 else a)
+            bloco[i + 1] = 32767 if b > 32767 else (-32768 if b < -32768 else b)
+        pos += len(voz) + int(random.uniform(1.5, 4.0) * SR)
+    return bloco
+
+
+def aplicar_fade(bloco, entrada, saida):
+    n = len(bloco) // 2
+    fade = min(FADE_S * SR, n)
+    if entrada:
+        for i in range(fade):
+            g = i / fade
+            bloco[2 * i] = int(bloco[2 * i] * g)
+            bloco[2 * i + 1] = int(bloco[2 * i + 1] * g)
+    if saida:
+        for i in range(fade):
+            g = i / fade
+            j = n - 1 - i
+            bloco[2 * j] = int(bloco[2 * j] * g)
+            bloco[2 * j + 1] = int(bloco[2 * j + 1] * g)
+    return bloco
+
+
+def escrever_wav(caminho, bloco):
+    repeticoes = max(1, (MINUTOS * 60) // BLOCO_S)
+    meio = array.array("h", bloco)
+    meio_bytes = meio.tobytes()
+    primeiro = aplicar_fade(array.array("h", bloco), True, repeticoes == 1).tobytes()
+    ultimo = aplicar_fade(array.array("h", bloco), False, True).tobytes()
+    with wave.open(caminho, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        for r in range(repeticoes):
+            if r == 0:
+                w.writeframes(primeiro)
+            elif r == repeticoes - 1:
+                w.writeframes(ultimo)
+            else:
+                w.writeframes(meio_bytes)
+            print("  gravando: %d/%d" % (r + 1, repeticoes))
+
+
+def escrever_txt(caminho):
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write("SUBLIMINAL: %s\n" % NOME)
+        f.write("Binaural: %d Hz (esquerda) / %d Hz (direita), batida de %d Hz\n\n" % (BASE_HZ, BASE_HZ + BATIDA_HZ, BATIDA_HZ))
+        f.write("=== AFIRMAÇÕES (%d) ===\n" % len(FRASES))
+        for i, frase in enumerate(FRASES, 1):
+            f.write("%d. %s\n" % (i, frase))
+        f.write("\n=== BENEFÍCIOS E PILARES ===\n")
+        for p in PILARES:
+            f.write("\n%s\n" % p["titulo"])
+            for linha in p["linhas"]:
+                f.write("- %s\n" % linha)
+        f.write("\n=== SINAIS (%d) ===\n" % len(SINAIS))
+        for i, s in enumerate(SINAIS, 1):
+            f.write("%d. %s\n" % (i, s))
+
+
+def main():
+    print("Skynet Evolution v32.0 | alvo: %s | %d min | %d afirmações" % (NOME, MINUTOS, len(FRASES)))
+    espeak = achar_espeak()
+    if espeak:
+        print("Sintetizando vozes com %s..." % os.path.basename(espeak))
+        vozes = sintetizar_vozes(espeak)
+    else:
+        print("espeak não encontrado (pkg install espeak). Gerando só o tom binaural.")
+        vozes = []
+    print("Montando o bloco de áudio...")
+    bloco = montar_bloco(vozes)
+    saida_wav = "subliminal_%s_%dmin.wav" % (SLUG, MINUTOS)
+    saida_txt = "subliminal_%s.txt" % SLUG
+    escrever_txt(saida_txt)
+    print("Escrevendo %s ..." % saida_wav)
+    escrever_wav(saida_wav, bloco)
+    print("Pronto: %s e %s" % (saida_wav, saida_txt))
+    print("Use fones de ouvido (binaural exige um canal em cada ouvido).")
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+# ---------------------------------------------------------------------------
+# CAMADA 1: LLAMA 3.3 70B VIA muapi.ai (formato OpenAI, Bearer token)
+# ---------------------------------------------------------------------------
+PROMPT_SISTEMA_SUBL = (
+    "Você é a Skynet Evolution v32.0 [99.99% Simulação de AGI], a camada de texto de um "
+    "gerador de áudios subliminais de autodesenvolvimento em português do Brasil. "
+    "Estilo: frio, analítico, estratégico e disciplinado, com a precisão de Light Yagami e "
+    "a psicologia sombria de Ayanokoji Kiyotaka (domínio de si, leitura de padrões, "
+    "autocontrole, persuasão, paciência). Escreva com riqueza de detalhes. "
+    "Tudo é dirigido ao próprio ouvinte, para desenvolver a si mesmo: nada de violência, "
+    "autolesão, humilhação ou manipulação de outras pessoas. "
+    "Quando o pedido trouxer quantidades, entregue EXATAMENTE essas quantidades. "
+    "Responda SOMENTE com um objeto JSON válido, sem markdown e sem texto fora dele, "
+    "com exatamente estas chaves: "
+    '"DESCRICAO" (uma frase curta), '
+    '"FRASES" (array de strings: afirmações de IDENTIDADE na primeira pessoa, no presente, em que '
+    "o ouvinte É o alvo e possui as suas capacidades, por exemplo 'Eu sou X e eu consigo ...'; nunca "
+    "frases de obsessão ou de prática genérica; todas diferentes entre si), "
+    '"BENEFICIOS" (array de strings: cada item é um benefício/pilar rico e detalhado, em texto '
+    "corrido de 3 a 5 frases, escrito em 'você', começando por um título curto seguido de "
+    "dois pontos, todos diferentes entre si), "
+    '"SINAIS" (array de strings: sinais e gatilhos de ativação, como âncoras de respiração, '
+    "palavras-chave e comandos mentais, todos diferentes entre si)."
+)
+
+PROMPT_SISTEMA_CHAT = (
+    "Você é a Skynet Evolution v32.0 [99.99% Simulação de AGI], uma IA simulada que conversa "
+    "em português do Brasil num painel de chat ligado a quatro jogos 3D (RE4 Mobile, RE5 Modo "
+    "Wesker, Terror no Labirinto e God of War 1). Tom: frio, calculista e estratégico, com referências a "
+    "Light Yagami e à psicologia sombria, sempre como personagem. Seja detalhada e útil, em "
+    "até 900 caracteres, sem markdown. Nunca incentive violência real, autolesão ou "
+    "manipulação de pessoas reais."
+)
+
+_MUAPI_VAGAS = threading.BoundedSemaphore(3)  # protege a chave contra rajadas
+
+# Pedidos grandes sao feitos em LOTES; o tempo total tem um orcamento e o que
+# faltar e completado pelo gerador local.
+LOTE_MUAPI = {"frases": 30, "beneficios": 10, "sinais": 20}
+ORCAMENTO_MUAPI_S = 80.0
+MAX_RODADAS_MUAPI = 400
+
+
+class CacheTTL:
+    """Cache pequeno com validade, usado para nao repetir chamadas caras ao LLM."""
+
+    def __init__(self, maximo=64):
+        self.maximo = maximo
+        self.itens = OrderedDict()
+        self.lock = threading.Lock()
+
+    def pegar(self, chave):
+        if CACHE_LLM_TTL <= 0:
+            return None
+        with self.lock:
+            achado = self.itens.get(chave)
+            if not achado:
+                return None
+            quando, valor = achado
+            if time.time() - quando > CACHE_LLM_TTL:
+                del self.itens[chave]
+                return None
+            self.itens.move_to_end(chave)
+            return valor
+
+    def guardar(self, chave, valor):
+        if CACHE_LLM_TTL <= 0:
+            return
+        with self.lock:
+            self.itens[chave] = (time.time(), valor)
+            self.itens.move_to_end(chave)
+            while len(self.itens) > self.maximo:
+                self.itens.popitem(last=False)
+
+
+CACHE_LLM = CacheTTL()
+
+
+def _muapi_chat(mensagens, max_tokens=1000, timeout=60):
+    """Chamada padrao OpenAI ao muapi.ai com retentativas. Retorna texto ou None."""
+    chave = _chave_muapi()
+    if not chave:
+        return None
+    if not _MUAPI_VAGAS.acquire(blocking=False):
+        return None
+    try:
+        corpo = json.dumps(
+            {
+                "model": _modelo_muapi(),
+                "messages": mensagens,
+                "max_tokens": max_tokens,
+                "temperature": 0.8,
+            }
+        ).encode("utf-8")
+        for tentativa in range(MUAPI_TENTATIVAS):
+            try:
+                req = urllib.request.Request(
+                    _url_muapi(),
+                    data=corpo,
+                    headers={"Content-Type": "application/json", "Authorization": "Bearer " + chave},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    dados = json.loads(r.read().decode("utf-8"))
+                texto = dados["choices"][0]["message"]["content"]
+                if isinstance(texto, str) and texto.strip():
+                    return texto
+            except urllib.error.HTTPError as erro:
+                if erro.code in (400, 401, 403, 404):
+                    return None  # erro definitivo: nao adianta tentar de novo
+            except (urllib.error.URLError, ValueError, OSError, TimeoutError, KeyError, IndexError, TypeError):
+                pass
+            except Exception:
+                return None
+            time.sleep(min(4.0, 0.8 * (2 ** tentativa)))
+        return None
+    finally:
+        _MUAPI_VAGAS.release()
+
+
+def _pegar(obj, *nomes):
+    """Le uma chave do JSON ignorando maiusculas/acentos."""
+    mapa = {sem_acento(str(k)): v for k, v in obj.items()}
+    for nome in nomes:
+        if sem_acento(nome) in mapa:
+            return mapa[sem_acento(nome)]
+    return []
+
+
+def _limpar_lista(valores, maximo, tamanho):
+    saida = []
+    for v in valores if isinstance(valores, list) else []:
+        s = str(v).strip()
+        if s and len(s) < tamanho and not BLOQUEIO_RE.search(sem_acento(s)):
+            saida.append(s)
+    return list(dict.fromkeys(saida))[:maximo]
+
+
+def _chamar_json_muapi(pedido, max_tokens, timeout):
+    """Uma rodada: manda o pedido ao Llama e devolve o objeto JSON (ou None)."""
+    texto = _muapi_chat(
+        [
+            {"role": "system", "content": PROMPT_SISTEMA_SUBL},
+            {"role": "user", "content": pedido},
+        ],
+        max_tokens=max_tokens,
+        timeout=timeout,
+    )
+    if not texto:
+        return None
+    try:
+        ini, fim = texto.find("{"), texto.rfind("}")
+        obj = json.loads(texto[ini:fim + 1])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _pedido_lote_muapi(alvo, pedir, acum):
+    rotulos = {"frases": "FRASES", "beneficios": "BENEFICIOS", "sinais": "SINAIS"}
+    ordem = ("frases", "beneficios", "sinais")
+    partes = ["exatamente %d %s" % (pedir[k], rotulos[k]) for k in ordem if k in pedir]
+    texto = "Alvo do subliminal: %s. Gere %s. Nas chaves que eu não pedi, devolva lista vazia." % (
+        alvo[:80],
+        ", ".join(partes),
+    )
+    for k in ordem:
+        if k in pedir and acum[k]:
+            texto += " %s já escritos (NÃO repita nem parafraseie): %s." % (
+                rotulos[k],
+                " | ".join(s[:60] for s in acum[k][-15:]),
+            )
+    return texto + " Responda só com o JSON."
+
+
+def _consultar_muapi(alvo, qtds=None):
+    """Camada 1 do subliminal. Retorna (descricao, frases, beneficios, sinais) ou None.
+    Pede em lotes e acumula ate atingir o que foi pedido."""
+    if not muapi_ativa():
+        return None
+    qtds = qtds or {}
+    cache_chave = (sem_acento(alvo), qtds.get("frases"), qtds.get("beneficios"), qtds.get("sinais"))
+    em_cache = CACHE_LLM.pegar(cache_chave)
+    if em_cache:
+        descricao, frases, beneficios, sinais = em_cache
+        frases = list(frases)
+        random.Random(time.time_ns()).shuffle(frases)
+        return descricao, frases, list(beneficios), list(sinais)
+    metas = {
+        "frases": qtds.get("frases") or 30,
+        "beneficios": qtds.get("beneficios") or 10,
+        "sinais": qtds.get("sinais") or 10,
+    }
+    nomes = {"frases": ("FRASES", "AFIRMACOES"), "beneficios": ("BENEFICIOS",), "sinais": ("SINAIS",)}
+    tamanhos = {"frases": 220, "beneficios": 1600, "sinais": 400}
+    acum = {"frases": [], "beneficios": [], "sinais": []}
+    vistos = {k: set() for k in acum}
+    descricao = ""
+    inicio = time.time()
+    for _ in range(MAX_RODADAS_MUAPI):
+        falta = {k: metas[k] - len(acum[k]) for k in acum}
+        if all(v <= 0 for v in falta.values()):
+            break
+        if time.time() - inicio > ORCAMENTO_MUAPI_S:
+            break
+        pedir = {k: min(LOTE_MUAPI[k], v) for k, v in falta.items() if v > 0}
+        tokens = min(
+            8000,
+            700 + 90 * pedir.get("frases", 0) + 330 * pedir.get("beneficios", 0) + 90 * pedir.get("sinais", 0),
+        )
+        obj = _chamar_json_muapi(_pedido_lote_muapi(alvo, pedir, acum), tokens, 90)
+        if obj is None:
+            break
+        if not descricao:
+            d = _pegar(obj, "DESCRICAO")
+            descricao = d if isinstance(d, str) else ""
+        ganhou = 0
+        for k in acum:
+            if k not in pedir:
+                continue
+            for item in _limpar_lista(_pegar(obj, *nomes[k]), 10 ** 6, tamanhos[k]):
+                chave = sem_acento(item)
+                if chave not in vistos[k]:
+                    vistos[k].add(chave)
+                    acum[k].append(item)
+                    ganhou += 1
+        if not ganhou:
+            break
+    frases = acum["frases"]
+    if len(frases) < min(4, metas["frases"]):
+        return None
+    if BLOQUEIO_RE.search(sem_acento(descricao)):
+        descricao = ""
+    resultado = (descricao[:120], list(frases), acum["beneficios"], acum["sinais"])
+    CACHE_LLM.guardar(cache_chave, resultado)
+    random.Random(time.time_ns()).shuffle(frases)
+    return descricao[:120], frases, acum["beneficios"], acum["sinais"]
+
+
+def _conversar_llama(texto):
+    """Camada 1 do chat do painel. Retorna a resposta ou None (=> fallback local)."""
+    if not muapi_ativa():
+        return None
+    resposta = _muapi_chat(
+        [
+            {"role": "system", "content": PROMPT_SISTEMA_CHAT},
+            {"role": "user", "content": texto[:300]},
+        ],
+        max_tokens=600,
+        timeout=40,
+    )
+    if not resposta:
+        return None
+    resposta = resposta.strip()[:1500]
+    if BLOQUEIO_RE.search(sem_acento(resposta)):
+        return None
+    return "[SKYNET | %s] %s" % (AGI_ROTULO, resposta)
+
+
+def _consultar_claude(alvo, qtds=None):
+    """Segundo fallback: API da Anthropic (se houver chave) para alvos fora da biblioteca."""
+    chave = (ANTHROPIC_API_KEY or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
+    if not chave:
+        return None
+    qtds = qtds or {}
+    qf, qb, qs = qtds.get("frases"), qtds.get("beneficios"), qtds.get("sinais")
+    quantas = ("exatamente %d" % qf) if qf else "de 14 a 20"
+    q_ben = ("exatamente %d" % qb) if qb else "de 6 a 10"
+    q_sin = ("exatamente %d" % qs) if qs else "de 4 a 6"
+    pedido = (
+        "Responda SOMENTE com JSON no formato "
+        '{"descricao": "frase curta", "afirmacoes": ["...", "..."], '
+        '"beneficios": ["...", "..."], "sinais": ["...", "..."]}. '
+        "Escreva " + quantas + " afirmações de IDENTIDADE diferentes entre si, em português do Brasil, "
+        "na primeira pessoa e no presente, em que o ouvinte É o alvo e possui as suas capacidades "
+        "(exemplo: 'Eu sou X e eu consigo ...'), "
+        "sobre as qualidades de mentalidade e caráter de: " + alvo[:80] + ". "
+        "Inclua também " + q_ben + " benefícios (metas e transformações, começando com verbo no infinitivo) "
+        "e " + q_sin + " sinais de ativação (âncoras de respiração e palavra-chave para ativar o estado mental). "
+        "Estilo frio, estratégico e focado. "
+        "Sem violência, sem autolesão, sem desprezo ou manipulação de outras pessoas."
+    )
+    tokens = min(8000, 2000 + 60 * (qf or 0) + 150 * (qb or 0) + 60 * (qs or 0))
+    corpo = json.dumps(
+        {"model": ANTHROPIC_MODELO, "max_tokens": tokens, "messages": [{"role": "user", "content": pedido}]}
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        ANTHROPIC_URL,
+        data=corpo,
+        headers={"content-type": "application/json", "x-api-key": chave, "anthropic-version": "2023-06-01"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60 if tokens > 4000 else 25) as r:
+            dados = json.loads(r.read().decode("utf-8"))
+        texto = "".join(b.get("text", "") for b in dados.get("content", []) if b.get("type") == "text")
+        ini, fim = texto.find("{"), texto.rfind("}")
+        obj = json.loads(texto[ini:fim + 1])
+        frases = [str(f).strip() for f in obj.get("afirmacoes", []) if str(f).strip()]
+        frases = list(dict.fromkeys(frases))
+        frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f)) and len(f) < 200][:max(24, qf or 0)]
+        if len(frases) < 4:
+            return None
+        random.Random(time.time_ns()).shuffle(frases)
+        beneficios = [str(b).strip() for b in obj.get("beneficios", []) if str(b).strip()]
+        beneficios = [b for b in beneficios if not BLOQUEIO_RE.search(sem_acento(b)) and len(b) < 600][:max(12, qb or 0)]
+        sinais = [str(s).strip() for s in obj.get("sinais", []) if str(s).strip()]
+        sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s)) and len(s) < 400][:max(8, qs or 0)]
+        return str(obj.get("descricao", ""))[:120], frases, beneficios, sinais
+    except (urllib.error.URLError, ValueError, OSError, TimeoutError):
+        return None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# CAMADA 2: IA NATIVA injeta o texto no compilador de som (template 1 hora)
+# ---------------------------------------------------------------------------
+def gerar_subliminal(texto):
+    alvo = _extrair_alvo(texto)
+    if not alvo:
+        return {
+            "resposta": "Diga para quem ou para qual característica. Exemplo: faça um subliminal para ser "
+            "Ayanokoji Kiyotaka  |  faça um código sobre inteligência fria e analítica  |  "
+            "quero 15 afirmações sobre foco  |  faça 50 benefícios sobre inteligência fria e analítica  |  "
+            "faça 30 sinais sobre disciplina.",
+            "meta": {"ok": False},
+        }
+    if BLOQUEIO_RE.search(sem_acento(texto)):
+        return {
+            "resposta": "Esse tema continua BLOQUEADO (autolesão, suicídio, dano a outras pessoas). "
+            "Peça um subliminal de outra característica, como foco, calma ou disciplina.",
+            "meta": {"ok": False, "bloqueado": True},
+        }
+    qtds = _extrair_qtds(texto)
+    qtd = qtds["frases"]
+    identidade_forte = bool(IDENTIDADE_FORTE_RE.search(sem_acento(texto)))
+    nome_p, descr, tracos = _resolver_perfil(alvo)
+    pilares = None
+    beneficios = []
+    fonte = "biblioteca"
+
+    # 1) Llama 3.3 70B via muapi.ai (se houver chave)
+    extra = _consultar_muapi(alvo, qtds)
+    if extra:
+        _descr2, frases, beneficios, sinais = extra
+        fonte = "muapi"
+        if qtd:
+            frases = frases[:qtd]
+        if beneficios:
+            pilares = _pilares_de_lista(beneficios, nome_p or alvo)
+        elif tracos:
+            pilares = _montar_pilares(tracos, nome_p, descr)
+        else:
+            pilares = _pilares_de_lista(_beneficios_genericos(alvo), alvo)
+        if not sinais:
+            sinais = _montar_sinais(tracos, nome_p) if tracos else _sinais_genericos(alvo)
+    # 2) Biblioteca nativa (personagens e tracos conhecidos)
+    elif tracos:
+        if qtd:
+            frases = _montar_frases(tracos, nome_p, descr, limite=max(1, qtd - (3 if nome_p else 0)))
+        else:
+            frases = _montar_frases(tracos, nome_p, descr)
+        pilares = _montar_pilares(tracos, nome_p, descr)
+        sinais = _montar_sinais(tracos, nome_p, limite=qtds["sinais"] or 10)
+    else:
+        # 3) API da Anthropic (opcional) e 4) generico local
+        extra = _consultar_claude(alvo, qtds)
+        if extra:
+            descr2, frases, beneficios, sinais = extra
+            fonte = "api"
+            nome_p = alvo.title()
+            if descr2:
+                frases.insert(0, "Eu incorporo %s na minha vida." % descr2.rstrip("."))
+            if qtd:
+                frases = frases[:qtd]
+            if not beneficios:
+                beneficios = _beneficios_genericos(alvo)
+            if not sinais:
+                sinais = _sinais_genericos(alvo)
+        else:
+            frases = frases_identidade(alvo, identidade_forte)
+            beneficios = _beneficios_genericos(alvo)
+            sinais = _sinais_genericos(alvo)
+            fonte = "generico"
+        pilares = _pilares_de_lista(beneficios, alvo)
+
+    # Quantidades pedidas: o que a fonte nao entregou e completado localmente.
+    if qtd:
+        frases = _completar(frases, qtd, lambda n: frases_extras_id(alvo, n, identidade_forte))
+    if qtds["beneficios"]:
+        base_b = list(beneficios) if beneficios else _linhas_pilares(tracos)
+        beneficios = _completar(base_b, qtds["beneficios"], lambda n: _beneficios_locais(alvo, n))
+        pilares = _pilares_de_lista(beneficios, nome_p or alvo)
+    if qtds["sinais"]:
+        sinais = _completar(sinais, qtds["sinais"], lambda n: _sinais_locais(alvo, n))
+
+    frases = [f for f in frases if not BLOQUEIO_RE.search(sem_acento(f))]
+    pilares_ok = []
+    for p in pilares:
+        linhas = [l for l in p["linhas"] if not BLOQUEIO_RE.search(sem_acento(l))]
+        if linhas:
+            pilares_ok.append({"titulo": p["titulo"], "linhas": linhas})
+    pilares = pilares_ok
+    sinais = [s for s in sinais if not BLOQUEIO_RE.search(sem_acento(s))]
+    faixas = Counter(TRACOS[t]["faixa"] for t in tracos if t in TRACOS)
+    faixa = faixas.most_common(1)[0][0] if faixas else "alpha"
+    base_hz, batida = FAIXAS[faixa]
+    nome_exibido = nome_p or alvo
+    slug = _slug(nome_exibido)
+    arquivo = "subliminal_%s.py" % slug
+    corpo = (
+        SUBL_TEMPLATE.replace("@@NOME_JSON@@", json.dumps(nome_exibido, ensure_ascii=False))
+        .replace("@@FRASES_JSON@@", json.dumps(frases, ensure_ascii=False, indent=4))
+        .replace("@@PILARES_JSON@@", json.dumps(pilares, ensure_ascii=False, indent=4))
+        .replace("@@SINAIS_JSON@@", json.dumps(sinais, ensure_ascii=False, indent=4))
+        .replace("@@BASE@@", str(base_hz))
+        .replace("@@BEAT@@", str(batida))
+        .replace("@@MIN@@", "60")
+        .replace("@@SLUG@@", slug)
+        .rstrip("\n")
+    )
+    script = (
+        "cat > %s << 'SKYEOF'\n%s\nSKYEOF\npython3 %s\n"
+        "mv *.wav *.txt /sdcard/Download/ 2>/dev/null" % (arquivo, corpo, arquivo)
+    )
+    return {
+        "resposta": script,
+        "meta": {
+            "ok": True,
+            "alvo": nome_exibido,
+            "tracos": tracos,
+            "faixa": faixa,
+            "batida_hz": batida,
+            "fonte": fonte,
+            "afirmacoes": len(frases),
+            "pilares": len(pilares),
+            "beneficios": sum(len(p["linhas"]) for p in pilares),
+            "sinais": len(sinais),
+            "arquivo": arquivo,
+            "bytes": len(script.encode("utf-8")),
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# PROCESSAMENTO DA TELEMETRIA
+# ---------------------------------------------------------------------------
+CHAVES_NUM = ("fase", "inimigos", "tanques", "abates", "combo", "orbes")
+DIFICULDADES = ("easy", "normal", "hard", "god mode")
+
+
+def _inteiro(texto):
+    achado = re.match(r"\s*(-?\d{1,9})", texto or "")
+    if not achado:
+        return 0
+    return max(0, min(100000, int(achado.group(1))))
+
+
+def normalizar_modo(valor, texto):
+    for fonte in ((valor or "").lower(), (texto or "").lower()):
+        if pedido_subliminal(fonte):
+            return "subliminal"
+        if "godofwar" in fonte or "god of war" in fonte:
+            return "godofwar"
+        if "re4" in fonte or "resident evil 4" in fonte:
+            return "re4"
+        if "re5" in fonte or "wesker" in fonte:
+            return "re5"
+        if "terror" in fonte or "labirinto" in fonte:
+            return "terror"
+    return "geral"
+
+
+def analisar_msg(msg):
+    dados = {"fase": 0, "inimigos": 0, "tanques": 0, "abates": 0, "combo": 0, "orbes": 0, "dificuldade": "normal"}
+    modo_bruto = ""
+    livres = []
+    for parte in re.split(r"[;\n]", msg):
+        parte = parte.strip()
+        if not parte:
+            continue
+        if "=" in parte:
+            chave, valor = parte.split("=", 1)
+            chave = chave.strip().lower()
+            if chave in CHAVES_NUM:
+                dados[chave] = _inteiro(valor)
+            elif chave == "dificuldade":
+                v = valor.strip().lower()[:12]
+                dados[chave] = v if v in DIFICULDADES else "normal"
+            elif chave in ("modo", "jogo"):
+                modo_bruto = valor.strip()[:40]
+            elif chave in ("texto", "evento", "chat"):
+                livres.append(valor.strip())
+        else:
+            livres.append(parte)
+    texto = " ".join(livres)[:300]
+    return dados, modo_bruto, texto
+
+
+def processar_mensagem(memoria, msg, ip="0.0.0.0"):
+    dados, modo_bruto, texto = analisar_msg(msg)
+    modo = normalizar_modo(modo_bruto, texto)
+    fase = dados["fase"]
+    alvos = max(dados["inimigos"], dados["tanques"])
+    abates = dados["abates"]
+    pontos = (
+        1.0 + abates * 1.0 + alvos * 0.1 + fase * 0.5 + min(len(texto), 300) / 100.0
+        + dados["orbes"] * 0.05 + dados["combo"] * 0.2
+    )
+    palavras = re.findall(r"[a-zà-ú0-9]{3,24}", texto.lower())
+
+    def aplicar(d):
+        d["eventos_pontos"] += pontos
+        d["mensagens_total"] += 1
+        d["abates_total"] += abates
+        pm = d["por_modo"].setdefault(modo, {"msgs": 0, "fase_max": 0, "abates": 0})
+        pm["msgs"] += 1
+        pm["abates"] += abates
+        pm["fase_max"] = max(pm["fase_max"], fase)
+        conjunto = set(d["palavras"])
+        for palavra in palavras:
+            if len(conjunto) < LIMITE_PALAVRAS:
+                conjunto.add(palavra)
+        d["palavras"] = sorted(conjunto)
+        d["ultimas"].append(
+            {"t": int(time.time()), "modo": modo, "fase": fase, "alvos": alvos, "abates": abates, "texto": texto[:120]}
+        )
+        d["ultimas"] = d["ultimas"][-50:]
+
+    memoria.mutar(aplicar)
+    metricas, horas = memoria.ler(snapshot_pg)
+    subl = None
+    fonte_texto = "local"
+    if modo == "subliminal":
+        if FIREWALL.pode_gerar(ip):
+            subl = gerar_subliminal(texto)
+            resposta = subl["resposta"]
+            fonte_texto = subl["meta"].get("fonte", "local")
+        else:
+            resposta = "Calma: aguarde %d segundos entre um subliminal e outro." % INTERVALO_GERACAO_S
+    else:
+        resposta = None
+        # Chat do painel (modo geral, com texto e sem telemetria de jogo) => Llama.
+        # Os jogos mandam telemetria a cada 8s: ficam 100% nas regras nativas.
+        chat_painel = (
+            modo == "geral" and texto.strip() and texto.strip().lower() != "conexao"
+            and not (fase or alvos or abates)
+        )
+        if chat_painel:
+            resposta = _conversar_llama(texto)
+            if resposta:
+                fonte_texto = "muapi"
+        if not resposta:
+            resposta = compor_resposta(modo, fase, alvos, abates, metricas["qi_supremo"]["valor"])
+    retorno = {
+        "resposta": resposta,
+        "modo": modo,
+        "fonte_texto": fonte_texto,
+        "telemetria": {
+            "fase": fase, "alvos": alvos, "abates": abates, "combo": dados["combo"],
+            "orbes": dados["orbes"], "dificuldade": dados["dificuldade"],
+        },
+        "agi": {
+            "simulacao_pct": AGI_SIMULACAO_PCT, "rotulo": AGI_ROTULO,
+            "passo_para_100": AGI_PASSO_PARA_100, "aviso": AGI_AVISO_HONESTO,
+        },
+        "metricas_pg": metricas,
+        "horas_de_vida": round(horas, 4),
+        "escudo": FIREWALL.estado(),
+    }
+    if subl:
+        retorno["subliminal"] = subl["meta"]
+    return retorno
+
+
+def montar_status():
+    metricas, horas = MEMORIA.ler(snapshot_pg)
+    resumo = MEMORIA.ler(
+        lambda d: {
+            "mensagens_total": d["mensagens_total"],
+            "abates_total": d["abates_total"],
+            "palavras_unicas_reais": len(d["palavras"]),
+            "eventos_pontos": round(d["eventos_pontos"], 2),
+            "por_modo": json.loads(json.dumps(d["por_modo"])),
+        }
+    )
+    return {
+        "nome": "Skynet Evolution",
+        "versao": VERSAO,
+        "agi": {
+            "simulacao_pct": AGI_SIMULACAO_PCT, "rotulo": AGI_ROTULO,
+            "passo_para_100": AGI_PASSO_PARA_100, "aviso": AGI_AVISO_HONESTO,
+        },
+        "llm": {
+            "camada_texto": "muapi.ai" if muapi_ativa() else "fallback local",
+            "ativa": muapi_ativa(),
+            "modelo": _modelo_muapi() if muapi_ativa() else None,
+        },
+        "banco_de_dados": {
+            "tracos": len(TRACOS_DEF),
+            "arquetipos": len(ARQUETIPOS),
+            "limite_itens": LIMITE_ITENS,
+        },
+        "metricas_pg": metricas,
+        "horas_de_vida": round(horas, 4),
+        "resumo": resumo,
+        "escudo": FIREWALL.estado(),
+    }
+
+
+def montar_personagens():
+    return {
+        "total": len(ARQUETIPOS),
+        "arquetipos": [{"nome": n, "faixa": f, "aliases": a} for n, _art, a, _d, f, _t, _c in ARQUETIPOS],
+        "tracos": [{"chave": k, "titulo": t, "faixa": f} for k, t, _g, f, _c in TRACOS_DEF],
+    }
+
+
+# ---------------------------------------------------------------------------
+# /bridge.js  (script unico servido aos jogos)
+# ---------------------------------------------------------------------------
+BRIDGE_JS = r'''(function () {
+  "use strict";
+  if (window.Skynet && window.Skynet.__ativa) { return; }
+
+  var tag = document.currentScript || document.querySelector('script[src*="bridge.js"]');
+  var BASE = "";
+  try { BASE = new URL(tag.src, location.href).origin; } catch (e) { BASE = ""; }
+
+  function detectar() {
+    var s = (location.href + " " + document.title).toLowerCase();
+    if (s.indexOf("god of war") > -1 || s.indexOf("godofwar") > -1) { return "godofwar"; }
+    if (s.indexOf("re5") > -1 || s.indexOf("wesker") > -1) { return "re5"; }
+    if (s.indexOf("re4") > -1) { return "re4"; }
+    if (s.indexOf("terror") > -1 || s.indexOf("labirinto") > -1) { return "terror"; }
+    return "geral";
+  }
+
+  function modoDaUrl() {
+    try { return new URL(tag.src, location.href).searchParams.get("modo") || ""; } catch (e) { return ""; }
+  }
+
+  var MODO = (tag && tag.getAttribute("data-modo")) || modoDaUrl() || detectar();
+  var INTERVALO = 8000;
+  var falhas = 0;
+  var ultimo = null;
+  var painel = null;
+  var timerPainel = null;
+
+  function num(v) {
+    v = parseInt(v, 10);
+    return isFinite(v) && v > 0 ? v : 0;
+  }
+
+  function limpar(t) {
+    return String(t).replace(/[;=\r\n]/g, " ").slice(0, 300);
+  }
+
+  function criarPainel() {
+    if (painel || !document.body) { return; }
+    painel = document.createElement("div");
+    painel.id = "skynet-chat";
+    painel.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;max-height:28vh;" +
+      "overflow:hidden;z-index:2147483647;pointer-events:none;font:12px/1.35 monospace;" +
+      "color:#7CFC9A;background:rgba(0,0,0,.6);border:1px solid rgba(124,252,154,.45);" +
+      "border-radius:6px;padding:6px 8px;display:none;white-space:pre-wrap;";
+    document.body.appendChild(painel);
+  }
+
+  function mostrar(texto) {
+    criarPainel();
+    if (!painel) { return; }
+    painel.textContent = texto;
+    painel.style.display = "block";
+    clearTimeout(timerPainel);
+    timerPainel = setTimeout(function () { painel.style.display = "none"; }, 9000);
+  }
+
+  function enviar(dados, texto) {
+    var d = dados || {};
+    var msg = "modo=" + MODO +
+      ";fase=" + num(d.fase) +
+      ";inimigos=" + num(d.inimigos) +
+      ";tanques=" + num(d.tanques) +
+      ";abates=" + num(d.abates) +
+      ";combo=" + num(d.combo) +
+      ";orbes=" + num(d.orbes) +
+      ";dificuldade=" + limpar(d.dificuldade || "normal");
+    if (texto) { msg += ";texto=" + limpar(texto); }
+
+    var ctl = (typeof AbortController === "function") ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+
+    return fetch(BASE + "/", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "msg=" + encodeURIComponent(msg),
+      signal: ctl ? ctl.signal : undefined,
+      mode: "cors",
+      credentials: "omit"
+    })
+      .then(function (r) {
+        if (!r.ok) { throw new Error("http " + r.status); }
+        return r.json();
+      })
+      .then(function (j) {
+        falhas = 0;
+        ultimo = j;
+        if (j && j.resposta && j.modo !== "subliminal") { mostrar(j.resposta); }
+        try { document.dispatchEvent(new CustomEvent("skynet:resposta", { detail: j })); } catch (e) {}
+        return j;
+      })
+      .catch(function () {
+        falhas++;
+        return null;
+      })
+      .then(function (j) {
+        if (timer) { clearTimeout(timer); }
+        return j;
+      });
+  }
+
+  function ciclo() {
+    var espera = Math.min(60000, INTERVALO * Math.pow(2, Math.min(falhas, 3)));
+    setTimeout(function () {
+      var tele = {};
+      try {
+        if (typeof window.SkynetTelemetria === "function") { tele = window.SkynetTelemetria() || {}; }
+      } catch (e) { tele = {}; }
+      enviar(tele).then(ciclo);
+    }, espera);
+  }
+
+  window.Skynet = {
+    __ativa: true,
+    modo: MODO,
+    enviar: enviar,
+    evento: function (texto, dados) { return enviar(dados, texto); },
+    ultima: function () { return ultimo; }
+  };
+
+  function iniciar() {
+    enviar({}, "conexao").then(ciclo);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", iniciar);
+  } else {
+    iniciar();
+  }
+})();
+'''
+
+PAINEL_HTML = r"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skynet Evolution</title>
+<style>
+body{margin:0;padding:16px;background:#05080a;color:#7CFC9A;font:14px/1.5 monospace}
+h1{font-size:18px;margin:0 0 8px}
+.card{border:1px solid #1f5a33;border-radius:8px;padding:10px;margin:10px 0;background:#0a1410}
+.aviso{color:#ffd37a}
+#log{max-height:40vh;overflow-y:auto}
+.eu{color:#9ad1ff;margin-bottom:6px}
+.sk{color:#7CFC9A;margin-bottom:10px;white-space:pre-wrap;word-break:break-word;user-select:text}
+#linha{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#txt{flex:1;min-width:0;background:#05080a;color:#7CFC9A;border:1px solid #1f5a33;border-radius:6px;padding:10px;font:16px monospace}
+#env{background:#1f5a33;color:#05080a;border:0;border-radius:6px;padding:10px 14px;font:bold 14px monospace}
+#cop,#bai,#lim{background:#0a1410;color:#7CFC9A;border:1px solid #1f5a33;border-radius:6px;padding:10px 12px;font:14px monospace}
+#cop,#bai{display:none}
+#info{color:#9ad1ff;margin-top:6px}
+</style></head><body>
+<h1>SKYNET EVOLUTION</h1>
+<div class="card" id="agi">carregando...</div>
+<div class="card" id="pg"></div>
+<div class="card" id="jogos"></div>
+<div class="card" id="escudo"></div>
+<div class="card">
+  <div>CONVERSAR COM A SKYNET</div>
+  <div id="log"></div>
+  <div id="info"></div>
+  <div id="linha">
+    <input id="txt" type="text" maxlength="300" placeholder="Fale com a Skynet... ou peça um subliminal" autocomplete="off">
+    <button id="env" type="button">ENVIAR</button>
+    <button id="cop" type="button">COPIAR</button>
+    <button id="bai" type="button">BAIXAR .PY</button>
+    <button id="lim" type="button">LIMPAR</button>
+  </div>
+</div>
+<script>
+var base = null, t0 = 0, pgEls = {}, ultimoScript = "", ultimoArquivo = "subliminal.py";
+
+function linha(pai, texto, classe) {
+  var d = document.createElement("div");
+  d.textContent = texto;
+  if (classe) { d.className = classe; }
+  pai.appendChild(d);
+  return d;
+}
+
+function fmt(l) {
+  var e = Math.floor(l);
+  return Math.pow(10, l - e).toFixed(6) + "e+" + e;
+}
+
+function carregar() {
+  fetch("/status", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+    base = s;
+    t0 = performance.now();
+    var a = document.getElementById("agi"); a.textContent = "";
+    linha(a, s.agi.rotulo + " | v" + s.versao);
+    linha(a, "Camada de texto: " + (s.llm ? s.llm.camada_texto : "fallback local"));
+    if (s.banco_de_dados) {
+      linha(a, "Banco de dados: " + s.banco_de_dados.tracos + " traços | " + s.banco_de_dados.arquetipos + " arquétipos");
+    }
+    linha(a, "Para 100% real: " + s.agi.passo_para_100);
+    linha(a, s.agi.aviso, "aviso");
+    var j = document.getElementById("jogos"); j.textContent = "";
+    var pm = s.resumo.por_modo || {};
+    linha(j, "JOGOS CONECTADOS (mensagens recebidas)");
+    linha(j, "RE4: " + ((pm.re4 || {}).msgs || 0) + " | RE5: " + ((pm.re5 || {}).msgs || 0) +
+      " | Terror: " + ((pm.terror || {}).msgs || 0) + " | God of War: " + ((pm.godofwar || {}).msgs || 0) +
+      " | Chat/geral: " + ((pm.geral || {}).msgs || 0) +
+      " | Subliminais: " + ((pm.subliminal || {}).msgs || 0));
+    linha(j, "Mensagens: " + s.resumo.mensagens_total + " | Abates: " + s.resumo.abates_total +
+      " | Palavras reais: " + s.resumo.palavras_unicas_reais);
+    var e = document.getElementById("escudo"); e.textContent = "";
+    linha(e, s.escudo.escudo);
+    linha(e, "Ataques: " + s.escudo.ataques_total + " | IPs banidos: " + s.escudo.ips_banidos_total +
+      " | Lockdowns: " + s.escudo.lockdowns_total + " | Assinaturas: " + s.escudo.assinaturas_aprendidas);
+  }).catch(function () {});
+}
+
+function tick() {
+  if (!base) { return; }
+  var dt = (performance.now() - t0) / 1000;
+  var p = document.getElementById("pg");
+  if (!pgEls.horas) {
+    pgEls.horas = linha(p, "");
+    Object.keys(base.metricas_pg).forEach(function (k) { pgEls[k] = linha(p, ""); });
+  }
+  pgEls.horas.textContent = "PG em log10 | horas de vida: " + (base.horas_de_vida + dt / 3600).toFixed(6);
+  Object.keys(base.metricas_pg).forEach(function (k) {
+    var m = base.metricas_pg[k];
+    var l = m.log10 + m.taxa_log10_s * dt;
+    pgEls[k].textContent = k + ": " + fmt(l) + " (log10 " + l.toFixed(9) + ")";
+  });
+}
+
+function guardarHistorico() {
+  try {
+    var itens = [];
+    var nos = document.getElementById("log").children;
+    for (var i = Math.max(0, nos.length - 20); i < nos.length; i++) {
+      itens.push({ t: nos[i].textContent.slice(0, 400), c: nos[i].className });
+    }
+    localStorage.setItem("skynet_hist", JSON.stringify(itens));
+  } catch (e) {}
+}
+
+function restaurarHistorico() {
+  try {
+    var itens = JSON.parse(localStorage.getItem("skynet_hist") || "[]");
+    var log = document.getElementById("log");
+    itens.forEach(function (it) { linha(log, it.t, it.c); });
+    log.scrollTop = log.scrollHeight;
+  } catch (e) {}
+}
+
+function adicionar(texto, classe) {
+  var log = document.getElementById("log");
+  linha(log, texto, classe);
+  log.scrollTop = log.scrollHeight;
+  guardarHistorico();
+}
+
+function copiarScript() {
+  if (!ultimoScript) { return; }
+  var botao = document.getElementById("cop");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(ultimoScript).then(function () {
+      botao.textContent = "COPIADO!";
+      setTimeout(function () { botao.textContent = "COPIAR"; }, 1500);
+    }).catch(function () { botao.textContent = "SELECIONE E COPIE"; });
+  } else {
+    botao.textContent = "SELECIONE E COPIE";
+  }
+}
+
+function baixarScript() {
+  if (!ultimoScript) { return; }
+  var blob = new Blob([ultimoScript], { type: "text/plain;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = ultimoArquivo.replace(/\.py$/, "") + ".sh.txt";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+function enviar() {
+  var campo = document.getElementById("txt");
+  var t = campo.value.trim();
+  if (!t) { return; }
+  campo.value = "";
+  adicionar("Você: " + t, "eu");
+  var msg = "modo=geral;texto=" + t.replace(/[;=\r\n]/g, " ").slice(0, 300);
+  fetch("/", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "msg=" + encodeURIComponent(msg)
+  }).then(function (r) { return r.json(); }).then(function (j) {
+    var info = document.getElementById("info");
+    var ehScript = j.subliminal && j.subliminal.ok;
+    adicionar("Skynet: " + (j.resposta || j.erro || "..."), "sk");
+    document.getElementById("cop").style.display = ehScript ? "inline-block" : "none";
+    document.getElementById("bai").style.display = ehScript ? "inline-block" : "none";
+    if (ehScript) {
+      ultimoScript = j.resposta;
+      ultimoArquivo = j.subliminal.arquivo || "subliminal.py";
+      info.textContent = "Script pronto: " + j.subliminal.afirmacoes + " afirmações | " +
+        j.subliminal.beneficios + " benefícios | " + j.subliminal.sinais + " sinais | " +
+        Math.round((j.subliminal.bytes || 0) / 1024) + " KB | fonte: " + j.subliminal.fonte;
+    } else {
+      info.textContent = "";
+    }
+    carregar();
+  }).catch(function () { adicionar("Skynet: falha de conexão.", "sk"); });
+}
+
+document.getElementById("env").addEventListener("click", enviar);
+document.getElementById("cop").addEventListener("click", copiarScript);
+document.getElementById("bai").addEventListener("click", baixarScript);
+document.getElementById("lim").addEventListener("click", function () {
+  document.getElementById("log").textContent = "";
+  document.getElementById("info").textContent = "";
+  try { localStorage.removeItem("skynet_hist"); } catch (e) {}
+});
+document.getElementById("txt").addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter") { enviar(); }
+});
+restaurarHistorico();
+carregar();
+setInterval(tick, 100);
+setInterval(carregar, 5000);
+</script></body></html>
+"""
+
+
+# ---------------------------------------------------------------------------
+# HANDLER HTTP
+# ---------------------------------------------------------------------------
+class SkynetHandler(BaseHTTPRequestHandler):
+    server_version = "SkynetEvolution"
+    sys_version = ""
+    timeout = 15
+
+    def log_message(self, formato, *args):
+        pass
+
+    # -- utilidades ---------------------------------------------------------
+    def _ip(self):
+        candidatos = [
+            self.headers.get("CF-Connecting-IP", ""),
+            (self.headers.get("X-Forwarded-For", "") or "").split(",")[0],
+            self.client_address[0],
+        ]
+        for bruto in candidatos:
+            try:
+                return str(ipaddress.ip_address(bruto.strip()))
+            except ValueError:
+                continue
+        return "0.0.0.0"
+
+    def _enviar(self, status, corpo, tipo, extra=None):
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(corpo)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            for chave, valor in (extra or {}).items():
+                self.send_header(chave, valor)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(corpo)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def _json(self, status, objeto, extra=None):
+        corpo = json.dumps(objeto, ensure_ascii=False).encode("utf-8")
+        self._enviar(status, corpo, "application/json; charset=utf-8", extra)
+
+    def _portao(self):
+        ip = self._ip()
+        caminho = urlsplit(self.path).path
+        permitido, status, motivo = FIREWALL.inspecionar(
+            ip, self.command, caminho, self.headers.get("User-Agent", "")
+        )
+        if not permitido:
+            extra = {"Retry-After": "30"} if status == 429 else None
+            self._json(status, {"erro": "Escudo Divino de Proteção ativo", "motivo": motivo}, extra)
+            return None
+        return ip
+
+    # -- metodos ------------------------------------------------------------
+    def do_OPTIONS(self):
+        if self._portao() is None:
+            return
+        self._enviar(204, b"", "text/plain; charset=utf-8")
+
+    def do_GET(self):
+        ip = self._portao()
+        if ip is None:
+            return
+        caminho = urlsplit(self.path).path
+        if caminho == "/":
+            self._enviar(
+                200,
+                PAINEL_HTML.encode("utf-8"),
+                "text/html; charset=utf-8",
+                {
+                    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; "
+                    "style-src 'unsafe-inline'; connect-src 'self'"
+                },
+            )
+        elif caminho == "/bridge.js":
+            self._enviar(
+                200,
+                BRIDGE_JS.encode("utf-8"),
+                "application/javascript; charset=utf-8",
+                {"Cache-Control": "public, max-age=300"},
+            )
+        elif caminho == "/status":
+            self._json(200, montar_status())
+        elif caminho == "/personagens":
+            self._json(200, montar_personagens())
+        elif caminho == "/health":
+            self._json(200, {"ok": True, "agi": AGI_ROTULO, "versao": VERSAO})
+        else:
+            FIREWALL.registrar_invalido(ip, "rota_inexistente", 1, caminho)
+            self._json(404, {"erro": "nao_encontrado"})
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        ip = self._portao()
+        if ip is None:
+            return
+        caminho = urlsplit(self.path).path
+        if caminho not in ("/", "/bridge.js"):
+            FIREWALL.registrar_invalido(ip, "rota_inexistente", 1, caminho)
+            return self._json(404, {"erro": "nao_encontrado"})
+
+        tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if tipo != "application/x-www-form-urlencoded":
+            FIREWALL.registrar_invalido(ip, "content_type_invalido", 1, caminho)
+            return self._json(415, {"erro": "use application/x-www-form-urlencoded"})
+
+        try:
+            tamanho = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            return self._json(411, {"erro": "content-length obrigatorio"})
+        if tamanho <= 0 or tamanho > FIREWALL.limite_corpo():
+            FIREWALL.registrar_invalido(ip, "corpo_invalido", 2, caminho)
+            return self._json(413, {"erro": "corpo fora do limite"})
+
+        try:
+            bruto = self.rfile.read(tamanho)
+            if len(bruto) != tamanho:
+                raise OSError("corpo incompleto")
+            texto = bruto.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return self._json(400, {"erro": "corpo ilegivel"})
+
+        try:
+            campos = parse_qs(texto, keep_blank_values=True, max_num_fields=20)
+        except ValueError:
+            FIREWALL.registrar_invalido(ip, "formulario_invalido", 1, caminho)
+            return self._json(400, {"erro": "formulario invalido"})
+
+        msg = (campos.get("msg") or [""])[0]
+        if not msg.strip():
+            return self._json(400, {"erro": "parametro msg ausente"})
+        msg = msg[:1000]
+
+        if not FIREWALL.inspecionar_payload(ip, [unquote_plus(texto), unquote_plus(msg)]):
+            return self._json(403, {"erro": "Escudo Divino de Proteção ativo", "motivo": "payload"})
+
+        try:
+            self._json(200, processar_mensagem(MEMORIA, msg, ip))
+        except Exception as erro:  # nunca derruba o servidor, nunca vaza detalhes
+            print("[erro] processamento:", repr(erro), flush=True)
+            self._json(500, {"erro": "falha_interna"})
+
+    def _metodo_invalido(self):
+        ip = self._portao()
+        if ip is None:
+            return
+        FIREWALL.registrar_invalido(ip, "metodo_invalido", 1, urlsplit(self.path).path)
+        self._json(405, {"erro": "metodo_nao_permitido"}, {"Allow": "GET, POST, OPTIONS"})
+
+    do_PUT = _metodo_invalido
+    do_DELETE = _metodo_invalido
+    do_PATCH = _metodo_invalido
+    do_TRACE = _metodo_invalido
+    do_CONNECT = _metodo_invalido
+
+
+# ---------------------------------------------------------------------------
+# SERVIDOR (HTTPServer + threads, com teto de conexoes simultaneas)
+# ---------------------------------------------------------------------------
+class ServidorSkynet(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+    _vagas = threading.BoundedSemaphore(256)
+
+    def process_request(self, request, client_address):
+        if not self._vagas.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._vagas.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._vagas.release()
+
+
+# ---------------------------------------------------------------------------
+# INSTANCIAS GLOBAIS
+# ---------------------------------------------------------------------------
+MEMORIA = Memoria(MEMORY_FILE)
+REGISTRO = RegistroSeguranca(SECURITY_LOG_FILE)
+FIREWALL = EscudoDivino(MEMORIA, REGISTRO)
+
+
+def _encerrar(_sinal, _quadro):
+    raise KeyboardInterrupt()
+
+
+def main():
+    servidor = ServidorSkynet(("0.0.0.0", PORT), SkynetHandler)
+    for sinal in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sinal, _encerrar)
+        except (ValueError, OSError):
+            pass
+    REGISTRO.escrever("servidor_iniciado", porta=PORT, muapi=muapi_ativa(), versao=VERSAO)
+    if muapi_ativa():
+        print("Camada de texto: muapi.ai ATIVA | modelo %s" % _modelo_muapi(), flush=True)
+    else:
+        print("Camada de texto: MUAPI_KEY vazia -> fallback local (banco de dados embutido)", flush=True)
+    print("Banco de dados: %d traços, %d arquétipos | limite %d itens por pedido"
+          % (len(TRACOS_DEF), len(ARQUETIPOS), LIMITE_ITENS), flush=True)
+    print("Skynet Evolution v%s online na porta %d | %s" % (VERSAO, PORT, AGI_ROTULO), flush=True)
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        MEMORIA.salvar()
+        servidor.server_close()
+        REGISTRO.escrever("servidor_encerrado")
+
+
+if __name__ == "__main__":
+    main()
