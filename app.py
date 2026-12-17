@@ -83,7 +83,7 @@ YOUTUBE_USER_ID = "eOIxOMwWNZ1za9k4vbHbGQ"
 # Lichess API (integracao nativa de xadrez, Board API e motor tatico)
 LICHESS_API_TOKEN = ""
 LICHESS_BASE_URL = "https://lichess.org"
-
+import datetime
 import hashlib
 import ipaddress
 import json
