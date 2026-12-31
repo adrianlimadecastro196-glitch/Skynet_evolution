@@ -202,7 +202,16 @@ def prompt_com_trava(prompt):
         return PROMPT_TRAVA + "\n\n" + prompt
     return prompt
 
-    lexico_skynet = None
+    def prompt_com_trava(prompt):
+    """Ação B: injeta a trava na FRENTE de qualquer prompt."""
+    if isinstance(prompt, str):
+        return PROMPT_TRAVA + "\n\n" + prompt
+    return prompt
+
+lexico_skynet = None      # <-- sem espaços antes, no nível do módulo
+
+import re
+import signal
 import re
 import signal
 import socket
