@@ -2266,6 +2266,8 @@ class EvolucaoArquetiposAutonoma:
        evolutivo + combinacao de tracos), persistindo tudo em memoria_skynet.json
        para que imediatamente saiba gerar subliminares completos com eles."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
     def __init__(self, memoria):
         self.mem = memoria
         self.lock = threading.RLock()
