@@ -273,7 +273,7 @@ Cada linha deve conter uma referencia real ao tema suicidio (sentimento, risco, 
 Nao use metaforas vazias. Nao fale de "trabalho", "compromisso com humor" ou "analisar situacoes".
 Responda APENAS em JSON valido, com as chaves "titulo" e "linhas" (lista de strings).
 """   "TODA linha deve conter a palavra do tema (ex.: suicídio)."
-)
+
 
 def mata_tudo(resp):
     """_TEXTO_NOVO = {
