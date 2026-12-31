@@ -139,8 +139,21 @@ def prompt_com_trava(prompt):
 
 
 def mata_tudo(resp):
-    """Fallback."""
-    _TEXTO_NOVO = {
+    ""_TEXTO_NOVO = {
+    "titulo": "NÚCLEO DE ACOLHIMENTO E SEGURANÇA FRENTE AO SUICÍDIO",
+    "linhas": [
+        "A referência aqui é o suicídio: risco, desespero e a força para continuar vivo.",
+        "O centro dessa mentalidade é reconhecer o sofrimento suicida e agir antes que ele fique invisível.",
+        "Você aprende a escutar sinais de alerta sem julgar quem está em dor emocional.",
+        "Antes de cobrar força, você oferece acolhimento, escuta e presença real.",
+        "A proteção se revela nos gestos pequenos: perguntar, ouvir, ficar perto.",
+        "O que você promete a si mesmo sobre continuar vivo ganha peso de compromisso.",
+        "Comparações perdem força, porque a medida passa a ser a própria sobrevivência.",
+        "Cada dia vivido é uma resposta concreta ao desespero que tentou vencer.",
+        "Você cultiva sinais de esperança onde antes só havia cansaço emocional.",
+        "O apoio de quem fica pode ser a diferença entre a queda e o recomeço.",
+    ],
+}
   
    """Ação A: força o texto novo no dict de resposta (aceita dict ou str)."""
     if isinstance(resp, dict):
