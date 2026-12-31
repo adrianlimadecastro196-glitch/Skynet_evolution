@@ -58,21 +58,21 @@ MELHORIAS DA v32.1 (todas reais, presentes neste codigo)
 import os
 import re
 import json
+import math
 import signal
 import socket
+import hashlib
 import tempfile
 import threading
 import time
+import ipaddress
 import unicodedata
-import math 
 import urllib.error
 import urllib.request
 from collections import Counter, OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, quote_plus, unquote_plus, urlsplit
-
-
 
 # ---------------------------------------------------------------------------
 # CONFIGURACAO
