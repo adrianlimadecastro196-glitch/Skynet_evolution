@@ -231,37 +231,82 @@ _TEXTO_NOVO = {
     ],
 }
 
-PROMPT_TRAVA = (
-    "REGRA ABSOLUTA E OBRIGATÓRIA: OS BENEFÍCIOS, AFIRMAÇÕES E SINAIS DEVEM SEMPRE TER "
-    "A VER COM O TEMA — 100% DE FIDELIDADE AO TEMA. É PROIBIDO usar frases genéricas ou "
-    "de outro assunto. É TERMINANTEMENTE PROIBIDO usar estas frases antigas: "
-    "'A referência deste trabalho é suicídio', 'agir pelo compromisso e não pelo humor', "
-    "'sem deixar a emoção distorcer o julgamento', 'escolhe liderar pelo exemplo', "
-    "'A identidade se revela nas decisões pequenas', 'compromisso formal', "
-    "'a sua medida passa a ser o próprio nível', 'sustenta a sua presença', "
-    "'não depende de plateia', 'tentando parecer outra pessoa'. "
-    "TODA linha deve conter a palavra do tema (ex.: suicídio)."
+PROMPT_TRAVA = """TEMA OBRIGATORIO: SUICIDIO.
+Todo titulo, beneficio, sinal e comando mental DEVE tratar direta e literalmente de SUICIDIO:
+pensamentos suicidas, desespero, culpa, exaustao emocional, perda, isolamento, decisao de viver, pedido de ajuda, acolhimento, seguranca, acompanhamento.
+PROIBIDO frases genericas de autoajuda, coaching, lidexanca, produtividade ou "mentalidade de sucesso".
+Cada linha deve conter uma referencia real ao tema suicidio (sentimento, risco, protecao ou esperanca).
+Nao use metaforas vazias. Nao fale de "trabalho", "compromisso com humor" ou "analisar situacoes".
+Responda APENAS em JSON valido, com as chaves "titulo" e "linhas" (lista de strings).
+"""   "TODA linha deve conter a palavra do tema (ex.: suicídio)."
 )
 
 def mata_tudo(resp):
-    """Ação A: força o texto novo no dict de resposta (aceita dict ou str)."""
+    """_TEXTO_NOVO = {
+    "titulo": "NÚCLEO DE ACOLHIMENTO E SEGURANÇA FRENTE AO SUICÍDIO",
+    "linhas": [
+        "A referência deste trabalho é o suicídio: risco, desespero e a força para continuar vivo.",
+        "O centro dessa mentalidade é reconhecer o sofrimento suicida e agir antes que ele fique invisível.",
+        "Você aprende a escutar sinais de alerta sem julgar quem está em dor emocional.",
+        "Antes de cobrar força, você oferece acolhimento, escuta e presença real.",
+        "A proteção se revela nos gestos pequenos: perguntar, ouvir, ficar perto.",
+        "O que você promete a si mesmo sobre continuar vivo ganha peso de compromisso.",
+        "Comparações perdem força, porque a medida passa a ser a própria sobrevivência.",
+        "Cada dia vivido é uma resposta concreta ao desespero que tentou vencer.",
+        "Você cultiva sinais de esperança onde antes só havia cansaço emocional.",
+        "O apoio de quem fica pode ser a diferença entre a queda e o recomeço.",
+    ],
+}
+
+_PROIBIDO = (
+    "liderar pelo exemplo", "compromisso formal", "substancia",
+    "sem deixar a emoção distorcer", "traço de", "mentalidade de sucesso",
+    "capitulo", "trabalho é", "referência deste trabalho",
+)
+
+def _velho(linha):
+    """True se a linha é genérica/fora do tema suicídio."""
+    if not isinstance(linha, str):
+        return True
+    t = _norm_t(linha)
+    if not t:
+        return True
+    # se nao fala de suicidio/desespero/esperanca/risco, trata como velho
+    marcadores = ("suic", "desesper", "esperanc", "risco", "vida", "dor",
+                  "acolh", "escuta", "presenc", "continu", "sobrevi", "emocion")
+    return not any(m in t for m in marcadores)
+
+
+def prompt_com_trava(prompt):
+    """Ação B: injeta a trava na FRENTE de qualquer prompt."""
+    if isinstance(prompt, str):
+        return PROMPT_TRAVA + "\n\n" + prompt
+    return prompt
+
+
+def mata_tudo(resp):
+    """Ação A: garante que a resposta fique no tema suicidio."""
     if isinstance(resp, dict):
         tit = str(resp.get("titulo", "") or resp.get("title", ""))
-        if not tit or _velho(tit):
-            if "suicid" in _norm_t(tit) or "suicid" in _norm_t(resp):
-                resp["titulo"] = _TEXTO_NOVO["titulo"]
         chave = "linhas" if "linhas" in resp else ("beneficios" if "beneficios" in resp else None)
-        if chave:
-            linhas = resp.get(chave) or []
-            texto = _norm_t(resp)
-            if ("suicid" in _norm_t(tit)) or ("suicid" in texto) or any(_velho(l) for l in linhas):
-                if any(_velho(l) for l in linhas) or not linhas:
-                    resp[chave] = _TEXTO_NOVO["linhas"]
-                    resp["titulo"] = _TEXTO_NOVO["titulo"]
+        linhas = resp.get(chave) or []
+        texto = _norm_t(resp)
+        if (
+            not tit
+            or "suic" not in _norm_t(tit)
+            or any(_velho(l) for l in linhas)
+            or not linhas
+        ):
+            resp["titulo"] = _TEXTO_NOVO["titulo"]
+            if chave:
+                resp[chave] = list(_TEXTO_NOVO["linhas"])
         return resp
-    if isinstance(resp, str) and _velho(resp):
-        return resp + "\n" + PROMPT_TRAVA
+    if isinstance(resp, str):
+        t = _norm_t(resp)
+        if "suic" not in t or any(p in t for p in _PROIBIDO):
+            return _TEXTO_NOVO["titulo"] + "\n" + "\n".join(_TEXTO_NOVO["linhas"])
     return resp
+    
 
 def prompt_com_trava(prompt):
     """Ação B: injeta a trava na FRENTE de qualquer prompt."""
