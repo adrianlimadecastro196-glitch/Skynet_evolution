@@ -2261,11 +2261,13 @@ CATALOGO_EXPANSAO_ARQUETIPOS = [
 
 class EvolucaoArquetiposAutonoma:
     """Sistema autonomo que expande continuamente o banco de arquetipos da IA:
-    1) Aprende novos arquetipos pedidos pelo usuario no chat/subliminal;
-    2) Sintetiza novos arquetipos sozinha em segundo plano (via LLM ou catalogo
-       evolutivo + combinacao de tracos), persistindo tudo em memoria_skynet.json
-       para que imediatamente saiba gerar subliminares completos com eles."""
+    aprende novos arquetipos pedidos pelo usuario no chat/subliminal e sintetiza
+    novos arquetipos sozinha em segundo plano, via LLM ou catalogo evolutivo com
+    combinacao de tracos, persistindo tudo em memoria_skynet.json para que
+    imediatamente saiba gerar subliminares completos com eles."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
     def __init__(self, memoria):
