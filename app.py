@@ -248,8 +248,11 @@ def prompt_com_trava(prompt):
 
 lexico_skynet = None      # <-- sem espaços antes, no nível do módulo
 
-import re
-import signal
+import hashlib
+import ipaddress
+import json
+import math
+import os
 import re
 import signal
 import socket
@@ -277,14 +280,51 @@ VERSAO = "37.1-BLINDADO-SAFE"
 SKYNET_ADMIN_TOKEN = (os.environ.get("SKYNET_ADMIN_TOKEN", "") or "").strip()
 TRUST_PROXY_HEADERS = (os.environ.get("SKYNET_TRUST_PROXY", "0") or "0").strip().lower() in ("1", "true", "yes", "on")
 TRUSTED_PROXY_CIDRS = [
-    c.strip() for c in (os.environ.get("SKYNET_TRUSTED_PROXIES", "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16") or "").split(",") if c.strip()
+    c.strip()
+    for c in (os.environ.get(
+        "SKYNET_TRUSTED_PROXIES",
+        "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    ).split(","))
+    if c.strip()
 ]
+
+lexico_skynet = None
+
+
 def _env_int(nome, padrao, minimo=1, maximo=10 ** 7):
     try:
         valor = int(os.environ.get(nome, padrao))
     except (TypeError, ValueError):
         valor = padrao
     return max(minimo, min(maximo, valor))
+
+
+def prompt_com_trava(prompt):
+    """Ação B: injeta a trava na FRENTE de qualquer prompt."""
+    if isinstance(prompt, str):
+        return PROMPT_TRAVA + "\n\n" + prompt
+    return prompt
+
+
+def mata_tudo(resp):
+    """Ação A: força o texto novo no dict de resposta (aceita dict ou str)."""
+    if isinstance(resp, dict):
+        tit = str(resp.get("titulo", "") or resp.get("title", ""))
+        if not tit or _velho(tit):
+            if "suicid" in _norm_t(tit) or "suicid" in _norm_t(resp):
+                resp["titulo"] = _TEXTO_NOVO["titulo"]
+        chave = "linhas" if "linhas" in resp else ("beneficios" if "beneficios" in resp else None)
+        if chave:
+            linhas = resp.get(chave) or []
+            texto = _norm_t(resp)
+            if ("suicid" in _norm_t(tit)) or ("suicid" in texto) or any(_velho(l) for l in linhas):
+                if any(_velho(l) for l in linhas) or not linhas:
+                    resp[chave] = _TEXTO_NOVO["linhas"]
+                    resp["titulo"] = _TEXTO_NOVO["titulo"]
+        return resp
+    if isinstance(resp, str) and _velho(resp):
+        return resp + "\n" + PROMPT_TRAVA
+    return resp
 
 
 MAX_JSON_POST_BYTES = _env_int("SKYNET_MAX_JSON_POST_BYTES", 65536, 1024, 1048576)
