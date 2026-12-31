@@ -84,25 +84,6 @@ YOUTUBE_USER_ID = "eOIxOMwWNZ1za9k4vbHbGQ"
 LICHESS_API_TOKEN = ""
 LICHESS_BASE_URL = "https://lichess.org"
 
-import hashlib
-import ipaddress
-import json
-import math
-import os
-import re
-import signal
-import socket
-import tempfile
-import threading
-import time
-import unicodedata
-import urllib.error
-import urllib.request
-from collections import Counter, OrderedDict, deque
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from socketserver import ThreadingMixIn
-from urllib.parse import parse_qs, quote_plus, unquote_plus, urlsplit
-# ============================================================
 # ---------------------------------------------------------------------------
 # CONFIGURACAO
 # ---------------------------------------------------------------------------
@@ -117,10 +98,17 @@ SKYNET_ADMIN_TOKEN = (os.environ.get("SKYNET_ADMIN_TOKEN", "") or "").strip()
 TRUST_PROXY_HEADERS = (os.environ.get("SKYNET_TRUST_PROXY", "0") or "0").strip().lower() in ("1", "true", "yes", "on")
 TRUSTED_PROXY_CIDRS = [
     c.strip()
-    for c in (os.environ.get("SKYNET_TRUSTED_PROXIES",
-    "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16").split(","))
+    for c in (os.environ.get(
+        "SKYNET_TRUSTED_PROXIES",
+        "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    ).split(","))
     if c.strip()
-]def prompt_com_trava(prompt):
+]
+
+lexico_skynet = None
+
+
+def prompt_com_trava(prompt):
     """Ação B: injeta a trava na FRENTE de qualquer prompt."""
     if isinstance(prompt, str):
         return PROMPT_TRAVA + "\n\n" + prompt
