@@ -155,9 +155,8 @@ def mata_tudo(resp):
     ],
 }
   
-   """def força_texto(resp):
+   def força_texto(resp):
     """Ação A: força o texto novo no dict de resposta (aceita dict ou str)."""
-    ...
     if isinstance(resp, dict):
         tit = str(resp.get("titulo", "") or resp.get("title", ""))
         if not tit or _velho(tit):
