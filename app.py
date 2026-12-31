@@ -55,6 +55,27 @@ MELHORIAS DA v32.1 (todas reais, presentes neste codigo)
   30. Mensagens de erro claras para pedido vazio, bloqueado ou fora do formato.
   31. Beneficios e sinais em PROSA LIMPA (titulo + frases corridas, sem tracos, numeros ou afirmacoes).
 """
+import os
+import re
+import signal
+import socket
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections import Counter, OrderedDict, deque
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, quote_plus, unquote_plus, urlsplit
+
+
+
+# ---------------------------------------------------------------------------
+# CONFIGURACAO
+# ---------------------------------------------------------------------------
+PORT = int(os.environ.get("PORT", "10000"))
 
 # ===========================================================================
 # CONFIGURACAO DE CREDENCIAIS VIA VARIAVEIS DE AMBIENTE (RENDER / GITHUB SAFE)
@@ -248,24 +269,6 @@ def prompt_com_trava(prompt):
 
 lexico_skynet = None      # <-- sem espaços antes, no nível do módulo
 
-import os
-import re
-import signal
-import socket
-import tempfile
-import threading
-import time
-import unicodedata
-import urllib.error
-import urllib.request
-from collections import Counter, OrderedDict, deque
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from socketserver import ThreadingMixIn
-from urllib.parse import parse_qs, quote_plus, unquote_plus, urlsplit
-# ---------------------------------------------------------------------------
-# CONFIGURACAO
-# ---------------------------------------------------------------------------
-PORT = int(os.environ.get("PORT", "10000"))
 LOOPBACK_HOST = "127.0.0.1"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("SKYNET_DATA_DIR", BASE_DIR)
