@@ -248,10 +248,6 @@ def prompt_com_trava(prompt):
 
 lexico_skynet = None      # <-- sem espaços antes, no nível do módulo
 
-import hashlib
-import ipaddress
-import json
-import math
 import os
 import re
 import signal
@@ -266,7 +262,6 @@ from collections import Counter, OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, quote_plus, unquote_plus, urlsplit
-
 # ---------------------------------------------------------------------------
 # CONFIGURACAO
 # ---------------------------------------------------------------------------
