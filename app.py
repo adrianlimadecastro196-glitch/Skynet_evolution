@@ -89,7 +89,63 @@ import ipaddress
 import json
 import math
 import os
+import re
+import signal
+import socket
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections import Counter, OrderedDict, deque
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, quote_plus, unquote_plus, urlsplit
 # ============================================================
+# ---------------------------------------------------------------------------
+# CONFIGURACAO
+# ---------------------------------------------------------------------------
+PORT = int(os.environ.get("PORT", "10000"))
+LOOPBACK_HOST = "127.0.0.1"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.environ.get("SKYNET_DATA_DIR", BASE_DIR)
+MEMORY_FILE = os.path.join(DATA_DIR, "memoria_skynet.json")
+SECURITY_LOG_FILE = os.path.join(DATA_DIR, "seguranca_skynet.log")
+VERSAO = "37.1-BLINDADO-SAFE"
+SKYNET_ADMIN_TOKEN = (os.environ.get("SKYNET_ADMIN_TOKEN", "") or "").strip()
+TRUST_PROXY_HEADERS = (os.environ.get("SKYNET_TRUST_PROXY", "0") or "0").strip().lower() in ("1", "true", "yes", "on")
+TRUSTED_PROXY_CIDRS = [
+    c.strip()
+    for c in (os.environ.get("SKYNET_TRUSTED_PROXIES",
+    "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16").split(","))
+    if c.strip()
+]def prompt_com_trava(prompt):
+    """Ação B: injeta a trava na FRENTE de qualquer prompt."""
+    if isinstance(prompt, str):
+        return PROMPT_TRAVA + "\n\n" + prompt
+    return prompt
+
+
+def mata_tudo(resp):
+    """Ação A: força o texto novo no dict de resposta (aceita dict ou str)."""
+    if isinstance(resp, dict):
+        tit = str(resp.get("titulo", "") or resp.get("title", ""))
+        if not tit or _velho(tit):
+            if "suicid" in _norm_t(tit) or "suicid" in _norm_t(resp):
+                resp["titulo"] = _TEXTO_NOVO["titulo"]
+        chave = "linhas" if "linhas" in resp else ("beneficios" if "beneficios" in resp else None)
+        if chave:
+            linhas = resp.get(chave) or []
+            texto = _norm_t(resp)
+            if ("suicid" in _norm_t(tit)) or ("suicid" in texto) or any(_velho(l) for l in linhas):
+                if any(_velho(l) for l in linhas) or not linhas:
+                    resp[chave] = _TEXTO_NOVO["linhas"]
+                    resp["titulo"] = _TEXTO_NOVO["titulo"]
+        return resp
+    if isinstance(resp, str) and _velho(resp):
+        return resp + "\n" + PROMPT_TRAVA
+    return resp
 #  BLOCO DEFINITIVO — MATA O TEXTO VELHO NO PYTHON E NO PROMPT
 #  REGRA: OS BENEFÍCIOS, AFIRMAÇÕES E SINAIS DEVEM SEMPRE TER
 #  A VER COM O TEMA — 100% DE FIDELIDADE AO TEMA.
