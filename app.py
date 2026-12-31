@@ -57,6 +57,7 @@ MELHORIAS DA v32.1 (todas reais, presentes neste codigo)
 """
 import os
 import re
+import json
 import signal
 import socket
 import tempfile
