@@ -160,21 +160,36 @@ def mata_tudo(resp):
 
 def força_texto(resp):
     """Ação A: força o texto novo no dict de resposta (aceita dict ou str)."""
-    tit = str(resp.get("titulo", "") or resp.get("title", ""))
-    if not tit or _velho(tit):
-            if "suicid" in _norm_t(tit) or "suicid" in _norm_t(resp):
-                resp["titulo"] = _TEXTO_NOVO["titulo"]
-        chave = "linhas" if "linhas" in resp else ("beneficios" if "beneficios" in resp else None)
-        if chave:
-            linhas = resp.get(chave) or []
-            texto = _norm_t(resp)
-            if ("suicid" in _norm_t(tit)) or ("suicid" in texto) or any(_velho(l) for l in linhas):
-                if any(_velho(l) for l in linhas) or not linhas:
-                    resp[chave] = _TEXTO_NOVO["linhas"]
-                    resp["titulo"] = _TEXTO_NOVO["titulo"]
+    # 1) Se for string, devolve string com a trava (quando for um dos velhos)
+    if isinstance(resp, str):
+        if _velho(resp):
+            return resp + "\n" + PROMPT_TRAVA
         return resp
-    if isinstance(resp, str) and _velho(resp):
-        return resp + "\n" + PROMPT_TRAVA
+
+    # 2) Se não for dict, devolve como veio
+    if not isinstance(resp, dict):
+        return resp
+
+    tit = str(resp.get("titulo", "") or resp.get("title", "") or "")
+    texto = _norm_t(resp)
+    chave = "linhas" if "linhas" in resp else (
+        "beneficios" if "beneficios" in resp else None
+    )
+
+    # 3) Decide se precisa trocar pelo _TEXTO_NOVO
+    tit_velho = (not tit) or _velho(tit)
+    tema_suicidio = ("suicid" in _norm_t(tit)) or ("suicid" in texto)
+    linhas = resp.get(chave) or []
+    linhas_velhas = any(_velho(l) for l in linhas) if chave else False
+
+    if tit_velho or tema_suicidio or linhas_velhas:
+        # título
+        if tit_velho or tema_suicidio:
+            resp["titulo"] = _TEXTO_NOVO["titulo"]
+        # linhas / beneficios
+        if chave and (linhas_velhas or not linhas or tema_suicidio):
+            resp[chave] = _TEXTO_NOVO["linhas"]
+
     return resp
 #  BLOCO DEFINITIVO — MATA O TEXTO VELHO NO PYTHON E NO PROMPT
 #  REGRA: OS BENEFÍCIOS, AFIRMAÇÕES E SINAIS DEVEM SEMPRE TER
