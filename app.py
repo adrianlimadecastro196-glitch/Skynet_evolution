@@ -139,7 +139,7 @@ def prompt_com_trava(prompt):
 
 
 def mata_tudo(resp):
-    ""_TEXTO_NOVO = {
+    _TEXTO_NOVO = {
     "titulo": "NÚCLEO DE ACOLHIMENTO E SEGURANÇA FRENTE AO SUICÍDIO",
     "linhas": [
         "A referência aqui é o suicídio: risco, desespero e a força para continuar vivo.",
